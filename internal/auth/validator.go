@@ -75,11 +75,9 @@ func ExtractBearerToken(r *http.Request) (string, error) {
 // Scope claim represents what was explicitly requested
 // and approved for the session
 func ExtractScopes(token jwt.Token) []string {
-	scopeVal, ok := token.Get("scope")
-	if !ok {
-		return nil
-	}
-	return strings.Fields(fmt.Sprintf("%v", scopeVal))
+	scopeVal, _ := token.Get("scope")
+	scope, _ := scopeVal.(string)
+	return strings.Fields(scope)
 }
 
 // Map a department scope to a department name

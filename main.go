@@ -28,7 +28,7 @@ func isPostgresUrl(ctx context.Context, c *cli.Command, s string) error {
 	if err != nil {
 		return err
 	}
-	if u.Scheme != "https" {
+	if u.Scheme != "postgresql" {
 		return errors.New("URL must use postgresql scheme")
 	}
 	return nil
@@ -58,6 +58,11 @@ func main() {
 				Value:   "postgresql:///",
 				Sources: cli.EnvVars("DSN"),
 				Action:  isPostgresUrl,
+			},
+			&cli.StringFlag{
+				Name:    "audience",
+				Value:   "prompt-gallery-api",
+				Sources: cli.EnvVars("AUDIENCE"),
 			},
 			&cli.StringFlag{
 				Name:    "issuer",
@@ -104,11 +109,12 @@ func main() {
 
 			transport := cmd.String("transport")
 			if transport == "stdio" {
-				return server.Run(ctx, &mcp.StdioTransport{})
+				return server.Run(auth.WithStdioScopes(ctx), &mcp.StdioTransport{})
 
 			} else {
 				issuer := cmd.String("issuer")
 				baseUrl := cmd.String("url")
+				audience := cmd.String("audience")
 				bu, _ := strings.CutSuffix(baseUrl, "/")
 				mcpUrl := fmt.Sprintf("%s/mcp", bu)
 				wellKnownProtectedResourceUrl := bu + wellKnownProtectedResourcePath
@@ -118,14 +124,14 @@ func main() {
 					return fmt.Errorf("can not retrieve issuer metadata: %w", err)
 				}
 
-				validator, err := auth.NewValidator(ctx, issuer, clnt.Metadata().JWKSURI, baseUrl)
+				validator, err := auth.NewValidator(ctx, issuer, clnt.Metadata().JWKSURI, audience)
 				if err != nil {
 					return fmt.Errorf("can not initialize authentication: %w", err)
 				}
 
 				metadata := &oauthex.ProtectedResourceMetadata{
 					Resource:               mcpUrl,
-					ScopesSupported:        []string{"mcp:tools"},
+					ScopesSupported:        auth.AllScopes,
 					AuthorizationServers:   []string{issuer},
 					BearerMethodsSupported: []string{"header"},
 					ResourceName:           "Prompts on the Job",
@@ -138,7 +144,7 @@ func main() {
 				mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 					return server
 				}, nil)
-				mux.Handle("/mcp", validator.Protect(wellKnownProtectedResourceUrl, []string{"read"}, mcpHandler))
+				mux.Handle("/mcp", validator.Protect(wellKnownProtectedResourceUrl, mcpHandler))
 
 				port := cmd.Uint32("port")
 				log.Printf("Listening on port %d", port)

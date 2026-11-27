@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"strings"
 
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 )
@@ -40,11 +39,8 @@ func (v *Validator) NewTokenVerifier() sdkauth.TokenVerifier {
 	}
 }
 
-// Middleware that validates bearer tokens and enforces department scopes.
-// The SDK's RequireBearerToken handles 401 and WWW-Authenticate headers.
-// The inner handler enforces "at least one organization scope" requirement
-// and stores the organization in context for the per-session MCP server factory.
-func (v *Validator) Protect(resourceMetadataURL string, scopes []string, next http.Handler) http.Handler {
+// Protect authenticates every HTTP request; tools enforce their own scopes.
+func (v *Validator) Protect(resourceMetadataURL string, next http.Handler) http.Handler {
 	verifier := v.NewTokenVerifier()
 	sdkMiddleware := sdkauth.RequireBearerToken(verifier, &sdkauth.RequireBearerTokenOptions{
 		ResourceMetadataURL: resourceMetadataURL,
@@ -52,36 +48,8 @@ func (v *Validator) Protect(resourceMetadataURL string, scopes []string, next ht
 
 	return sdkMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tokenInfo := sdkauth.TokenInfoFromContext(r.Context())
-		if tokenInfo == nil {
-			http.Error(w, `{"error": "forbidden", "message": "no token info in context"}`, http.StatusForbidden)
-			return
-		}
 
-		// Require at least one organization scope
-		hasScope := false
-		for _, required := range scopes {
-			for _, granted := range tokenInfo.Scopes {
-				if granted == required {
-					hasScope = true
-					break
-				}
-			}
-			if hasScope {
-				break
-			}
-		}
-
-		if !hasScope {
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf(
-				`Bearer resource_metadata="%s", scope="%s"`,
-				resourceMetadataURL,
-				strings.Join(scopes, " "),
-			))
-			http.Error(w, `{"error": "forbidden", "message": "insufficient scope"}`, http.StatusForbidden)
-			return
-		}
-
-		// Extract department from TokenInfo and store in context for the MCP handler
+		// Extract organization from TokenInfo and store in context for the MCP handler
 		if org, ok := tokenInfo.Extra["organization"].(string); ok {
 			r = r.WithContext(context.WithValue(r.Context(), OrganizationContextKey, org))
 		}
