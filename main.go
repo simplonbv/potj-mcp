@@ -21,8 +21,6 @@ import (
 	"promptsonthejob.nl/mcp/internal/model"
 )
 
-const scopePromptRead = "prompt:read"
-
 const wellKnownProtectedResourcePath = "/.well-known/oauth-protected-resource"
 
 func isPostgresUrl(ctx context.Context, c *cli.Command, s string) error {
@@ -111,7 +109,7 @@ func main() {
 
 			transport := cmd.String("transport")
 			if transport == "stdio" {
-				return server.Run(ctx, &mcp.StdioTransport{})
+				return server.Run(auth.WithStdioScopes(ctx), &mcp.StdioTransport{})
 
 			} else {
 				issuer := cmd.String("issuer")
@@ -133,7 +131,7 @@ func main() {
 
 				metadata := &oauthex.ProtectedResourceMetadata{
 					Resource:               mcpUrl,
-					ScopesSupported:        []string{scopePromptRead},
+					ScopesSupported:        auth.AllScopes,
 					AuthorizationServers:   []string{issuer},
 					BearerMethodsSupported: []string{"header"},
 					ResourceName:           "Prompts on the Job",
@@ -146,7 +144,7 @@ func main() {
 				mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 					return server
 				}, nil)
-				mux.Handle("/mcp", validator.Protect(wellKnownProtectedResourceUrl, []string{scopePromptRead}, mcpHandler))
+				mux.Handle("/mcp", validator.Protect(wellKnownProtectedResourceUrl, mcpHandler))
 
 				port := cmd.Uint32("port")
 				log.Printf("Listening on port %d", port)

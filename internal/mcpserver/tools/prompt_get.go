@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"promptsonthejob.nl/mcp/internal/auth"
 )
 
 type PromptGetInput struct {
@@ -20,6 +21,10 @@ type PromptGetOutput struct {
 }
 
 func (t *Tools) PromptGet(ctx context.Context, req *mcp.CallToolRequest, input PromptGetInput) (*mcp.CallToolResult, any, error) {
+	if err := auth.RequireScope(ctx, req, auth.ScopePromptRead); err != nil {
+		return nil, nil, err
+	}
+
 	prompt, err := t.promptRepository.GetPromptByID(ctx, input.Id)
 	if err != nil {
 		return nil, nil, err
