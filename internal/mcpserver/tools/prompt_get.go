@@ -2,37 +2,49 @@ package tools
 
 import (
 	"context"
+	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"promptsonthejob.nl/mcp/internal/auth"
+	"promptsonthejob.nl/mcp/internal/model"
 )
 
 type PromptGetInput struct {
-	Id int `json:"id"`
+	Id int `json:"id" jsonschema:"id of the prompt, as returned by prompt_search"`
 }
 
 type PromptGetOutput struct {
-	Title        string `json:"title"`
-	Description  string `json:"description"`
-	Organization string `json:"organization"`
-	Category     string `json:"category"`
-	Prompt       string `json:"prompt_text"`
-	Featured     bool   `json:"featured"`
+	ID           int    `json:"id" jsonschema:"id of the prompt"`
+	Title        string `json:"title" jsonschema:"title of the prompt"`
+	Description  string `json:"description" jsonschema:"what the prompt is for"`
+	Organization string `json:"organization" jsonschema:"organization the prompt is shared in; empty when shared with every organization"`
+	Category     string `json:"category" jsonschema:"category of the prompt"`
+	Prompt       string `json:"prompt_text" jsonschema:"the prompt text itself"`
+	Featured     bool   `json:"featured" jsonschema:"whether the prompt is featured"`
 }
 
 func (t *Tools) PromptGet(ctx context.Context, req *mcp.CallToolRequest, input PromptGetInput) (*mcp.CallToolResult, any, error) {
 	if err := auth.RequireScope(ctx, req, auth.ScopePromptRead); err != nil {
 		return nil, nil, err
 	}
-
-	prompt, err := t.promptRepository.GetPromptByID(ctx, input.Id)
+	organization, err := auth.Organization(ctx, req)
 	if err != nil {
 		return nil, nil, err
 	}
+
+	prompt, err := t.promptRepository.GetPromptByID(ctx, organization, input.Id)
+	if errors.Is(err, model.ErrNotFound) {
+		return nil, nil, errors.New("prompt not found")
+	} else if err != nil {
+		t.logger.ErrorContext(ctx, "can not get prompt", "organization", organization, "id", input.Id, "error", err)
+		return nil, nil, errors.New("can not get prompt")
+	}
 	output := PromptGetOutput{
+		ID:           prompt.ID,
 		Title:        prompt.Title,
 		Description:  prompt.Description,
 		Organization: prompt.Organization,
+		Category:     prompt.Category,
 		Prompt:       prompt.Prompt,
 		Featured:     prompt.Featured,
 	}
@@ -40,6 +52,7 @@ func (t *Tools) PromptGet(ctx context.Context, req *mcp.CallToolRequest, input P
 }
 
 var PromptGetTool = &mcp.Tool{
-	Name:  "prompt_get",
-	Title: "Get a specific prompt",
+	Name:        "prompt_get",
+	Title:       "Get a specific prompt",
+	Description: "Get the full text and details of one prompt by its id.",
 }

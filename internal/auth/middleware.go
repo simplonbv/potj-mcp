@@ -9,13 +9,9 @@ import (
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 )
 
-type contextKey string
-
-// Exported so mcpserver/handler.go can read it from context
-const OrganizationContextKey contextKey = "organization"
-
-// Validate the JWT, logs the sub claim, and extract organization from
-// scope for downstream use
+// NewTokenVerifier validates the JWT, logs the sub claim, and resolves the
+// organization claim for downstream use. A token without a usable
+// organization is still accepted here; Protect refuses it with 403.
 func (v *Validator) NewTokenVerifier() sdkauth.TokenVerifier {
 	return func(ctx context.Context, token string, req *http.Request) (*sdkauth.TokenInfo, error) {
 		parsed, err := v.ValidateToken(ctx, token)
@@ -27,19 +23,24 @@ func (v *Validator) NewTokenVerifier() sdkauth.TokenVerifier {
 		// Log the subject (not the token) on every authenticated request for auditablity
 		log.Printf("authenticated request: sub=%s path=%s", parsed.Subject(), req.URL.Path)
 
-		scopes := ExtractScopes(parsed)
-		organization := DepartmentFromScopes(scopes)
+		extra := map[string]any{}
+		if organization, err := OrganizationFromToken(parsed); err == nil {
+			extra[organizationExtraKey] = organization
+		} else {
+			log.Printf("refusing token: sub=%s: %v", parsed.Subject(), err)
+		}
 
 		return &sdkauth.TokenInfo{
 			UserID:     parsed.Subject(),
-			Scopes:     scopes,
+			Scopes:     ExtractScopes(parsed),
 			Expiration: parsed.Expiration(),
-			Extra:      map[string]any{"organization": organization},
+			Extra:      extra,
 		}, nil
 	}
 }
 
-// Protect authenticates every HTTP request; tools enforce their own scopes.
+// Protect authenticates every HTTP request and requires an organization;
+// tools enforce their own scopes.
 func (v *Validator) Protect(resourceMetadataURL string, next http.Handler) http.Handler {
 	verifier := v.NewTokenVerifier()
 	sdkMiddleware := sdkauth.RequireBearerToken(verifier, &sdkauth.RequireBearerTokenOptions{
@@ -48,12 +49,14 @@ func (v *Validator) Protect(resourceMetadataURL string, next http.Handler) http.
 
 	return sdkMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tokenInfo := sdkauth.TokenInfoFromContext(r.Context())
-
-		// Extract organization from TokenInfo and store in context for the MCP handler
-		if org, ok := tokenInfo.Extra["organization"].(string); ok {
-			r = r.WithContext(context.WithValue(r.Context(), OrganizationContextKey, org))
+		var organization string
+		if tokenInfo != nil {
+			organization, _ = tokenInfo.Extra[organizationExtraKey].(string)
 		}
-
+		if !ValidOrganization(organization) {
+			http.Error(w, "token has no usable organization", http.StatusForbidden)
+			return
+		}
 		next.ServeHTTP(w, r)
 	}))
 }

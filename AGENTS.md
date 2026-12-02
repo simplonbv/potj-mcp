@@ -9,6 +9,16 @@ gallery over `stdio` or Streamable HTTP with OAuth/OIDC bearer auth.
 go build .          # builds ./mcp binary (gitignored)
 go test ./...       # unit tests (uses pgxmock, no DB required)
 golangci-lint run   # Go linter (CI uses v2.15.0)
+docker build -f Containerfile -t potj/gomcp:dev .
+```
+
+Integration test against a disposable PostgreSQL (it creates and drops
+schemas `org_test`, `org_other`, `org_nogrant`, table
+`public.prompts_prompt` and role `potj_mcp_test`):
+
+```sh
+export POTJ_TEST_DSN=postgresql://postgres:postgres@127.0.0.1:5432/postgres
+go test -tags integration ./internal/model/
 ```
 
 Pre-commit and CI (`.github/workflows/ci.yaml`) run `golangci-lint` and
@@ -19,40 +29,74 @@ newline).
 ## Architecture
 
 - `main.go`: `urfave/cli/v3` entrypoint configuring `DSN`, `AUDIENCE`,
-  `ISSUER`, `URL`, `TRANSPORT` (`stdio` | `sse`), and `PORT`. Connects to
-  Postgres, builds `mcpserver.NewMCPServer`, and runs either `StdioTransport`
-  or `mcp.NewStreamableHTTPHandler` on `/mcp` plus
-  `/.well-known/oauth-protected-resource`.
+  `ISSUER`, `URL`, `TRANSPORT` (`stdio` | `sse`), `PORT` and `ORGANIZATION`
+  (stdio only). `runStdio` requires a reachable database and a valid
+  organization. `runHTTP` creates the pool without requiring the database,
+  serves `GET /healthz` (200, no DB) and `GET /readyz` (200 only when a DB
+  ping succeeds, else 503), both unauthenticated, plus `/mcp`
+  (`mcp.NewStreamableHTTPHandler` behind `validator.Protect`) and
+  `/.well-known/oauth-protected-resource`, and shuts down gracefully on
+  SIGTERM.
+- `Containerfile`: multi-stage, `CGO_ENABLED=0` build on a digest-pinned
+  `golang` image, digest-pinned `gcr.io/distroless/static-debian12:nonroot`
+  runtime, UID/GID 65532, `TRANSPORT=sse`, `PORT=8000`. Writes nothing, so it
+  runs with a read-only root filesystem. `.dockerignore` whitelists the Go
+  sources.
 - `internal/model/`: Data layer (`PromptRepository`,
   `PostgresPromptRepository`). Depends on a minimal `Connection` interface
-  (`QueryRow`) so repository methods can be unit-tested with `pgxmock/v6`.
-  Search filtering uses functional options (`PromptFilter`: `WithQuery`,
-  `WithCategory`, `WithTag`, `WithLimit`, `WithOffset`). Sentinel `ErrNotFound`
-  and wrapped `DatabaseError`.
+  (`QueryRow`, `Query`) so repository methods can be unit-tested with
+  `pgxmock/v6`. Every method takes the organization slug. Search filtering
+  uses functional options (`PromptFilter`: `WithCategories`, `WithTags`,
+  `WithFeatured`, `WithLimit`, `WithOffset`). Sentinel `ErrNotFound` and
+  wrapped `DatabaseError`. The comment at the top of `prompt.go` documents
+  the tables and the visibility rule.
+- `internal/health/`: `Liveness` and `Readiness` probe handlers.
 - `internal/mcpserver/`: `NewMCPServer` initializes the `go-sdk/mcp` server and
   registers tools via `tools.NewTools(logger, promptRepository).Register(...)`.
 - `internal/mcpserver/tools/`: MCP tool structs and handlers (`prompt_search`,
   `prompt_get`). Input/output schemas are derived from `json` and `jsonschema`
-  struct tags via `mcp.AddTool`.
+  struct tags via `mcp.AddTool`; fields without `omitempty` are required.
+  Handlers check the scope, then resolve the organization with
+  `auth.Organization`. Database errors are logged and returned as a generic
+  message.
 - `internal/auth/`:
   - `validator.go`: `Validator` validates JWTs against `ISSUER`, `AUDIENCE`,
     and an eagerly refreshed `jwk.Cache` (fails startup if JWKS unreachable).
-  - `middleware.go`: `Protect` requires a valid bearer token over HTTP and
-    stores `OrganizationContextKey` on the HTTP request context.
+  - `organization.go`: `OrganizationFromClaim` resolves the `organization`
+    claim (string, list of strings, or object keyed by alias) to exactly one
+    slug matching `^[a-z0-9][a-z0-9-]*$` (at most 59 characters, so the
+    schema name fits PostgreSQL's 63 byte limit). `Organization` returns the
+    slug of the current request (token for HTTP, `WithStdioOrganization` for
+    stdio).
+  - `middleware.go`: `NewTokenVerifier` stores the resolved slug in
+    `TokenInfo.Extra`; `Protect` requires a valid bearer token (401) and a
+    usable organization (403).
   - `scope.go`: Tool handlers check scopes on each call. Trusted stdio starts
     with all supported scopes.
   - `oauth.go`: PKCE `OAuthHandler` (currently unwired in `main.go`).
+
+## Tenancy and data
+
+- Prompts come from Kik-OS/kik-prompts (`prompts.Prompt`, table
+  `prompts_prompt`, a "dual model"). With `KIK_TENANCY=schemas` a hub's
+  prompts shared at "Hub" visibility live in schema `org_<slug>` (`-` becomes
+  `_`, as `kik_os.tenancy.Schemas`); everything else lives in `public`.
+- Visible to a member: `status = 'published'` rows of
+  `org_<slug>.prompts_prompt`, plus `status = 'published' AND reach = 'all'`
+  rows of `public.prompts_prompt`. Never drafts or archived prompts.
+- Queries use quoted, schema-qualified names (`pgx.Identifier`), never
+  `search_path`. Before querying, the repository checks in `pg_catalog` that
+  the hub table exists and the role has `USAGE`/`SELECT`; otherwise search
+  returns nothing and get returns `ErrNotFound`.
+- TLS to the issuer uses Go's default roots, so `SSL_CERT_FILE` /
+  `SSL_CERT_DIR` add a custom CA on Linux. Nothing overrides the roots.
 
 ## Conventions and Quirks
 
 - Formatting follows `.editorconfig`: tabs for `*.go`, 4 spaces elsewhere, LF.
 - Model tests live in `package model_test` using `pgxmock.NewPool()` and
   `testify/assert` + `testify/require`.
-- Note existing WIP/quirks in the codebase before changing related code:
-  - `internal/model/prompt.go`: `SearchPrompts` is currently a stub returning
-    `nil, 0, false, nil`; `GetPromptByID` only selects `title`.
-  - `internal/mcpserver/tools/prompt_get.go`: `PromptGetOutput.Category` is
-    not populated from `prompt.Category`; `PromptSearch` ignores
-    `input.Featured` and `input.BatchSize`.
-  - `internal/auth/validator.go`: `DepartmentFromScopes` hardcodes
-    `read:engineering` / `read:hr`, independently of tool scopes.
+- The Streamable HTTP handler keeps sessions in memory. With more than one
+  replica, clients need session affinity (or the handler must become
+  stateless).
+- Tokens carry no Kik-OS user id, so authors do not see their own drafts here.

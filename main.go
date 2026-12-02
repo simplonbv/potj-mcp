@@ -9,7 +9,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
+	"time"
 
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -17,6 +20,7 @@ import (
 	"github.com/pardot/oidc/discovery"
 	"github.com/urfave/cli/v3"
 	"promptsonthejob.nl/mcp/internal/auth"
+	"promptsonthejob.nl/mcp/internal/health"
 	"promptsonthejob.nl/mcp/internal/mcpserver"
 	"promptsonthejob.nl/mcp/internal/model"
 )
@@ -92,6 +96,15 @@ func main() {
 					return nil
 				},
 			},
+			&cli.StringFlag{
+				Name:    "organization",
+				Aliases: []string{"o"},
+				Usage:   "Organization (hub slug) whose prompts the stdio transport serves",
+				Sources: cli.EnvVars("ORGANIZATION"),
+				Config: cli.StringConfig{
+					TrimSpace: true,
+				},
+			},
 			&cli.Uint32Flag{
 				Name:    "port",
 				Aliases: []string{"p"},
@@ -100,61 +113,116 @@ func main() {
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			pool, err := model.Connect(ctx, cmd.String("dsn"))
-			if err != nil {
-				return fmt.Errorf("can not connect to database: %w", err)
+			if cmd.String("transport") == "stdio" {
+				return runStdio(ctx, cmd, logger)
 			}
-			promptRepository := model.NewPostgresPromptRepository(pool)
-			server := mcpserver.NewMCPServer(logger, promptRepository)
-
-			transport := cmd.String("transport")
-			if transport == "stdio" {
-				return server.Run(auth.WithStdioScopes(ctx), &mcp.StdioTransport{})
-
-			} else {
-				issuer := cmd.String("issuer")
-				baseUrl := cmd.String("url")
-				audience := cmd.String("audience")
-				bu, _ := strings.CutSuffix(baseUrl, "/")
-				mcpUrl := fmt.Sprintf("%s/mcp", bu)
-				wellKnownProtectedResourceUrl := bu + wellKnownProtectedResourcePath
-
-				clnt, err := discovery.NewClient(ctx, issuer)
-				if err != nil {
-					return fmt.Errorf("can not retrieve issuer metadata: %w", err)
-				}
-
-				validator, err := auth.NewValidator(ctx, issuer, clnt.Metadata().JWKSURI, audience)
-				if err != nil {
-					return fmt.Errorf("can not initialize authentication: %w", err)
-				}
-
-				metadata := &oauthex.ProtectedResourceMetadata{
-					Resource:               mcpUrl,
-					ScopesSupported:        auth.AllScopes,
-					AuthorizationServers:   []string{issuer},
-					BearerMethodsSupported: []string{"header"},
-					ResourceName:           "Prompts on the Job",
-					ResourceDocumentation:  "https://www.promptsonthejob.nl/",
-				}
-
-				mux := http.NewServeMux()
-				mux.Handle(wellKnownProtectedResourcePath, sdkauth.ProtectedResourceMetadataHandler(metadata))
-
-				mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-					return server
-				}, nil)
-				mux.Handle("/mcp", validator.Protect(wellKnownProtectedResourceUrl, mcpHandler))
-
-				port := cmd.Uint32("port")
-				log.Printf("Listening on port %d", port)
-				log.Printf("MCP service available at %s", mcpUrl)
-				return http.ListenAndServe(fmt.Sprintf(":%d", port), mux)
-			}
+			return runHTTP(ctx, cmd, logger)
 		},
 	}
 
 	if err := cmd.Run(context.Background(), os.Args); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// runStdio serves one trusted local client. It has no token, so it gets all
+// scopes and the organization from the --organization flag.
+func runStdio(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
+	organization := cmd.String("organization")
+	if !auth.ValidOrganization(organization) {
+		return errors.New("the stdio transport needs a valid --organization (ORGANIZATION)")
+	}
+	pool, err := model.Connect(ctx, cmd.String("dsn"))
+	if err != nil {
+		return fmt.Errorf("can not connect to database: %w", err)
+	}
+	defer pool.Close()
+	server := mcpserver.NewMCPServer(logger, model.NewPostgresPromptRepository(pool))
+	ctx = auth.WithStdioOrganization(auth.WithStdioScopes(ctx), organization)
+	return server.Run(ctx, &mcp.StdioTransport{})
+}
+
+// runHTTP serves the Streamable HTTP transport with bearer authentication,
+// plus the unauthenticated probe endpoints /healthz and /readyz.
+func runHTTP(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	// Do not require the database at startup: /readyz reports it, so a
+	// database outage takes pods out of service instead of crash-looping them.
+	pool, err := model.NewPool(ctx, cmd.String("dsn"))
+	if err != nil {
+		return fmt.Errorf("invalid database configuration: %w", err)
+	}
+	defer pool.Close()
+	pingCtx, cancel := context.WithTimeout(ctx, health.PingTimeout)
+	if err := pool.Ping(pingCtx); err != nil {
+		logger.Warn("database not reachable at startup", "error", err)
+	}
+	cancel()
+	server := mcpserver.NewMCPServer(logger, model.NewPostgresPromptRepository(pool))
+
+	issuer := cmd.String("issuer")
+	baseUrl := cmd.String("url")
+	audience := cmd.String("audience")
+	bu, _ := strings.CutSuffix(baseUrl, "/")
+	mcpUrl := fmt.Sprintf("%s/mcp", bu)
+	wellKnownProtectedResourceUrl := bu + wellKnownProtectedResourcePath
+
+	// TLS to the issuer uses Go's default roots: on Linux these honour
+	// SSL_CERT_FILE / SSL_CERT_DIR, which is how a custom CA is added.
+	clnt, err := discovery.NewClient(ctx, issuer)
+	if err != nil {
+		return fmt.Errorf("can not retrieve issuer metadata: %w", err)
+	}
+
+	validator, err := auth.NewValidator(ctx, issuer, clnt.Metadata().JWKSURI, audience)
+	if err != nil {
+		return fmt.Errorf("can not initialize authentication: %w", err)
+	}
+
+	metadata := &oauthex.ProtectedResourceMetadata{
+		Resource:               mcpUrl,
+		ScopesSupported:        auth.AllScopes,
+		AuthorizationServers:   []string{issuer},
+		BearerMethodsSupported: []string{"header"},
+		ResourceName:           "Prompts on the Job",
+		ResourceDocumentation:  "https://www.promptsonthejob.nl/",
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /healthz", health.Liveness())
+	mux.Handle("GET /readyz", health.Readiness(logger, pool))
+	mux.Handle(wellKnownProtectedResourcePath, sdkauth.ProtectedResourceMetadataHandler(metadata))
+
+	mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		return server
+	}, nil)
+	mux.Handle("/mcp", validator.Protect(wellKnownProtectedResourceUrl, mcpHandler))
+
+	port := cmd.Uint32("port")
+	httpServer := &http.Server{
+		Addr:              fmt.Sprintf(":%d", port),
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	errs := make(chan error, 1)
+	go func() {
+		log.Printf("Listening on port %d", port)
+		log.Printf("MCP service available at %s", mcpUrl)
+		errs <- httpServer.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errs:
+		return err
+	case <-ctx.Done():
+	}
+	log.Print("Shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := httpServer.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
