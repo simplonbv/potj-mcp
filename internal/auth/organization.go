@@ -34,48 +34,22 @@ func ValidOrganization(slug string) bool {
 }
 
 // OrganizationFromClaim resolves the organization claim to one slug. The
-// claim may be a string, a list of strings, or an object whose keys are
-// organization aliases (Keycloak Organizations). It must name exactly one
-// valid slug.
+// claim must be a plain string holding a valid slug.
 func OrganizationFromClaim(claim any) (string, error) {
-	var candidates []string
 	switch v := claim.(type) {
 	case nil:
 		return "", fmt.Errorf("%w: claim missing", ErrNoOrganization)
 	case string:
-		candidates = []string{v}
-	case []string:
-		candidates = v
-	case []any:
-		for _, item := range v {
-			s, ok := item.(string)
-			if !ok {
-				return "", fmt.Errorf("%w: list contains a non-string", ErrNoOrganization)
-			}
-			candidates = append(candidates, s)
+		if v == "" {
+			return "", fmt.Errorf("%w: claim empty", ErrNoOrganization)
 		}
-	case map[string]any:
-		for k := range v {
-			candidates = append(candidates, k)
+		if !ValidOrganization(v) {
+			return "", fmt.Errorf("%w: invalid slug", ErrNoOrganization)
 		}
+		return v, nil
 	default:
-		return "", fmt.Errorf("%w: unsupported claim type %T", ErrNoOrganization, claim)
+		return "", fmt.Errorf("%w: claim is a %T, not a string", ErrNoOrganization, claim)
 	}
-
-	var slug string
-	for _, c := range candidates {
-		if slug != "" && c != slug {
-			return "", fmt.Errorf("%w: more than one organization", ErrNoOrganization)
-		}
-		slug = c
-	}
-	if slug == "" {
-		return "", fmt.Errorf("%w: claim empty", ErrNoOrganization)
-	}
-	if !ValidOrganization(slug) {
-		return "", fmt.Errorf("%w: invalid slug", ErrNoOrganization)
-	}
-	return slug, nil
 }
 
 // OrganizationFromToken resolves the organization claim of a parsed token.

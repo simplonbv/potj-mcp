@@ -73,7 +73,7 @@ func TestHTTPToolScopes(t *testing.T) {
 	}
 	token := func(scope any) string {
 		t.Helper()
-		return tokenFor(scope, map[string]any{"leiden": map[string]any{"id": "1234"}})
+		return tokenFor(scope, "leiden")
 	}
 	reader, noScope := token(auth.ScopePromptRead), token("")
 	malformedScope := token([]string{"unrelated", auth.ScopePromptRead, "another"})
@@ -98,7 +98,7 @@ func TestHTTPToolScopes(t *testing.T) {
 	const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
 	require.Equal(t, http.StatusUnauthorized, post("", initialize).Code)
 	require.Equal(t, http.StatusUnauthorized, post("invalid", initialize).Code)
-	for _, organization := range []any{nil, "", []string{"leiden", "utrecht"}, "Leiden", "org; drop table"} {
+	for _, organization := range []any{nil, "", []string{"leiden"}, map[string]any{"leiden": map[string]any{}}, "Leiden", "org; drop table"} {
 		require.Equal(t, http.StatusForbidden, post(tokenFor(auth.ScopePromptRead, organization), initialize).Code,
 			"organization %v", organization)
 	}

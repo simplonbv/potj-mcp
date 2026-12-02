@@ -17,10 +17,6 @@ func TestOrganizationFromClaim(t *testing.T) {
 	}{
 		{"string", "leiden", "leiden"},
 		{"string with hyphen", "den-haag", "den-haag"},
-		{"list", []any{"utrecht"}, "utrecht"},
-		{"typed list", []string{"utrecht"}, "utrecht"},
-		{"duplicate list", []any{"utrecht", "utrecht"}, "utrecht"},
-		{"object", map[string]any{"leiden": map[string]any{"id": "abc"}}, "leiden"},
 		{"longest", strings.Repeat("a", 59), strings.Repeat("a", 59)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -38,11 +34,9 @@ func TestOrganizationFromClaimRefused(t *testing.T) {
 	}{
 		{"missing", nil},
 		{"empty string", ""},
-		{"empty list", []any{}},
-		{"empty object", map[string]any{}},
-		{"two in list", []any{"leiden", "utrecht"}},
-		{"two in object", map[string]any{"leiden": nil, "utrecht": nil}},
-		{"non-string in list", []any{42}},
+		{"list", []any{"leiden"}},
+		{"typed list", []string{"leiden"}},
+		{"object", map[string]any{"leiden": map[string]any{"id": "abc"}}},
 		{"number", 42},
 		{"upper case", "Leiden"},
 		{"leading hyphen", "-leiden"},

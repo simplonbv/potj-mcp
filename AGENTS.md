@@ -38,9 +38,9 @@ newline).
 - `internal/auth/`:
   - `validator.go`: `Validator` validates JWTs against `ISSUER`, `AUDIENCE`,
     and an eagerly refreshed `jwk.Cache` (fails startup if JWKS unreachable).
-  - `organization.go`: `OrganizationFromClaim` resolves the `organization`
-    claim (string, list of strings, or object keyed by alias) to exactly one
-    slug matching `^[a-z0-9][a-z0-9-]*$` (at most 59 characters, so the
+  - `organization.go`: `OrganizationFromClaim` accepts the `organization`
+    claim only as a plain string holding a slug matching
+    `^[a-z0-9][a-z0-9-]*$` (at most 59 characters, so the
     schema name fits PostgreSQL's 63 byte limit). `Organization` returns the
     slug of the current request (token for HTTP, `WithStdioOrganization` for
     stdio).
