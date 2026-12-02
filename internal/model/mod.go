@@ -33,7 +33,7 @@ func (e *DatabaseError) Unwrap() error {
 
 // Connect creates a pool and checks that the database answers.
 func Connect(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := NewPool(ctx, dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -42,6 +42,13 @@ func Connect(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 		return nil, err
 	}
 	return pool, nil
+}
+
+// NewPool creates a pool without connecting; connections are made on first
+// use. The HTTP server uses this so it can start (and report not ready) while
+// the database is unavailable.
+func NewPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	return pgxpool.New(ctx, dsn)
 }
 
 // hubSlug follows the hub slug rules of kik_oidc.hubs.

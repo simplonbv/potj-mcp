@@ -9,6 +9,7 @@ gallery over `stdio` or Streamable HTTP with OAuth/OIDC bearer auth.
 go build .          # builds ./mcp binary (gitignored)
 go test ./...       # unit tests (uses pgxmock, no DB required)
 golangci-lint run   # Go linter (CI uses v2.15.0)
+docker build -f Containerfile -t potj/gomcp:dev .
 ```
 
 Integration test against a disposable PostgreSQL (it creates and drops
@@ -29,10 +30,18 @@ newline).
 
 - `main.go`: `urfave/cli/v3` entrypoint configuring `DSN`, `AUDIENCE`,
   `ISSUER`, `URL`, `TRANSPORT` (`stdio` | `sse`), `PORT` and `ORGANIZATION`
-  (stdio only; required there). Connects to
-  Postgres, builds `mcpserver.NewMCPServer`, and runs either `StdioTransport`
-  or `mcp.NewStreamableHTTPHandler` on `/mcp` plus
-  `/.well-known/oauth-protected-resource`.
+  (stdio only). `runStdio` requires a reachable database and a valid
+  organization. `runHTTP` creates the pool without requiring the database,
+  serves `GET /healthz` (200, no DB) and `GET /readyz` (200 only when a DB
+  ping succeeds, else 503), both unauthenticated, plus `/mcp`
+  (`mcp.NewStreamableHTTPHandler` behind `validator.Protect`) and
+  `/.well-known/oauth-protected-resource`, and shuts down gracefully on
+  SIGTERM.
+- `Containerfile`: multi-stage, `CGO_ENABLED=0` build on a digest-pinned
+  `golang` image, digest-pinned `gcr.io/distroless/static-debian12:nonroot`
+  runtime, UID/GID 65532, `TRANSPORT=sse`, `PORT=8000`. Writes nothing, so it
+  runs with a read-only root filesystem. `.dockerignore` whitelists the Go
+  sources.
 - `internal/model/`: Data layer (`PromptRepository`,
   `PostgresPromptRepository`). Depends on a minimal `Connection` interface
   (`QueryRow`, `Query`) so repository methods can be unit-tested with
@@ -41,6 +50,7 @@ newline).
   `WithOffset`). Sentinel `ErrNotFound` and
   wrapped `DatabaseError`. The comment at the top of `prompt.go` documents
   the tables and the visibility rule.
+- `internal/health/`: `Liveness` and `Readiness` probe handlers.
 - `internal/mcpserver/`: `NewMCPServer` initializes the `go-sdk/mcp` server and
   registers tools via `tools.NewTools(logger, promptRepository).Register(...)`.
 - `internal/mcpserver/tools/`: MCP tool structs and handlers (`prompt_search`,
@@ -78,10 +88,15 @@ newline).
   `search_path`. The hub schema is expected to exist (hubs are provisioned
   before their organization can sign in); if it does not, or the role lacks
   `USAGE`/`SELECT`, the query fails with a `DatabaseError`.
+- TLS to the issuer uses Go's default roots, so `SSL_CERT_FILE` /
+  `SSL_CERT_DIR` add a custom CA on Linux. Nothing overrides the roots.
 
 ## Conventions and Quirks
 
 - Formatting follows `.editorconfig`: tabs for `*.go`, 4 spaces elsewhere, LF.
 - Model tests live in `package model_test` using `pgxmock.NewPool()` and
   `testify/assert` + `testify/require`.
+- The Streamable HTTP handler keeps sessions in memory. With more than one
+  replica, clients need session affinity (or the handler must become
+  stateless).
 - Tokens carry no Kik-OS user id, so authors do not see their own drafts here.
