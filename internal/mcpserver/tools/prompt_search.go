@@ -4,16 +4,15 @@ import (
 	"context"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"promptsonthejob.nl/mcp/internal/auth"
 	"promptsonthejob.nl/mcp/internal/model"
 )
 
 type PromptSearchInput struct {
-	Query      *string   `json:"query" jsonschema:"search query for prompts."`
-	Categories *[]string `json:"categories" jsonschema:"only include prompts in these categories"`
-	Tags       *[]string `json:"tags" jsonschema:"only include prompts with these tags"`
-	Featured   bool      `json:"featured" jsonschema:"only include featured prompts"`
-	Offset     *int      `json:"offset" jsonschema:"offset when batching results"`
-	BatchSize  *int      `json:"batch_size" jsonschema:"maximum number of results to return"`
+	Query     string `json:"query" jsonschema:"search query for prompts."`
+	Featured  bool   `json:"featured" jsonschema:"only include featured prompts"`
+	Offset    *int   `json:"offset" jsonschema:"offset when batching results"`
+	BatchSize *int   `json:"batch_size" jsonschema:"maximum number of results to return"`
 }
 
 type Prompt struct {
@@ -29,20 +28,18 @@ type PromptSearchOutput struct {
 }
 
 func (t *Tools) PromptSearch(ctx context.Context, req *mcp.CallToolRequest, input PromptSearchInput) (*mcp.CallToolResult, any, error) {
+	if err := auth.RequireScope(ctx, req, auth.ScopePromptRead); err != nil {
+		return nil, nil, err
+	}
+
 	var criteria []model.PromptFilter
-	if input.Query != nil {
-		criteria = append(criteria, model.WithQuery(*input.Query))
-	}
-	if input.Categories != nil && len(*input.Categories) > 0 {
-		criteria = append(criteria, model.WithCategory(*input.Categories...))
-	}
-	if input.Tags != nil && len(*input.Tags) > 0 {
-		criteria = append(criteria, model.WithTag(*input.Tags...))
-	}
 	if input.Offset != nil && *input.Offset > 0 {
 		criteria = append(criteria, model.WithOffset(*input.Offset))
 	}
-	prompts, nextOffset, more, err := t.promptRepository.SearchPrompts(ctx, criteria...)
+	if input.BatchSize != nil && *input.BatchSize > 0 {
+		criteria = append(criteria, model.WithLimit(*input.BatchSize))
+	}
+	prompts, nextOffset, more, err := t.promptRepository.SearchPrompts(ctx, input.Query, criteria...)
 	if err != nil {
 		return nil, nil, err
 	}

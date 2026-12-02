@@ -21,40 +21,12 @@ type Prompt struct {
 }
 
 type promptQueryFilter struct {
-	query      string
-	categories []string
-	tags       []string
-	limit      int
-	offset     int
+	query  string
+	limit  int
+	offset int
 }
 
 type PromptFilter func(*promptQueryFilter)
-
-// WithQuery adds a search filter that selects prompts on a search string.
-// The string will be matched against the title, description, category and tags.
-func WithQuery(v string) PromptFilter {
-	return func(f *promptQueryFilter) {
-		f.query = v
-	}
-}
-
-// WithCategory adds a search filter that selects prompts on categories.
-// Any overlap in categories is accepted, returned prompts do not need to
-// have all categories.
-func WithCategory(v ...string) PromptFilter {
-	return func(f *promptQueryFilter) {
-		f.categories = v
-	}
-}
-
-// WithTag adds a search filter that selects prompts on a tag
-// Any overlap in tags is accepted, returned prompts do not need to
-// have all tags.
-func WithTag(v ...string) PromptFilter {
-	return func(f *promptQueryFilter) {
-		f.tags = v
-	}
-}
 
 // WithLimit adds a search filter that limits the number of returned results.
 func WithLimit(v int) PromptFilter {
@@ -77,7 +49,7 @@ type PromptRepository interface {
 	//  - the offset of the next search batch (if any)
 	//  - a flag indicating if there are more results
 	//  - an error value
-	SearchPrompts(context.Context, ...PromptFilter) ([]PromptEntry, int, bool, error)
+	SearchPrompts(context.Context, string, ...PromptFilter) ([]PromptEntry, int, bool, error)
 	GetPromptByID(context.Context, int) (*Prompt, error)
 }
 
@@ -89,8 +61,8 @@ func NewPostgresPromptRepository(conn Connection) PromptRepository {
 	return PostgresPromptRepository{conn}
 }
 
-func (r PostgresPromptRepository) SearchPrompts(ctx context.Context, args ...PromptFilter) ([]PromptEntry, int, bool, error) {
-	flt := promptQueryFilter{limit: 50}
+func (r PostgresPromptRepository) SearchPrompts(ctx context.Context, q string, args ...PromptFilter) ([]PromptEntry, int, bool, error) {
+	flt := promptQueryFilter{query: q, limit: 50}
 	for _, o := range args {
 		o(&flt)
 	}
