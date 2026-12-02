@@ -122,14 +122,16 @@ func TestIntegration(t *testing.T) {
 	assert.Equal(t, []int{1, 3}, search("test", "cake"))
 	assert.Equal(t, []int{3}, search("test", "100%"))
 	assert.Equal(t, []int{}, search("test", "_"))
-	assert.Equal(t, []int{1, 3}, search("test", "", model.WithTags("FOOD")))
 	assert.Equal(t, []int{2}, search("test", "", model.WithFeatured()))
-	assert.Equal(t, []int{2, 1, 3}, search("test", "", model.WithCategories("recipe")))
-	assert.Equal(t, []int{}, search("test", "", model.WithCategories("other")))
 	assert.Equal(t, []int{7, 3}, search("other", ""))
-	// Unknown hub, or a schema this role may not use: nothing.
-	assert.Equal(t, []int{}, search("unknown", ""))
-	assert.Equal(t, []int{}, search("nogrant", ""))
+	// Unknown hub, or a schema this role may not use: a database error.
+	// Hubs are provisioned before their organization can sign in, so this
+	// does not happen in a correctly set up installation.
+	for _, org := range []string{"unknown", "nogrant"} {
+		_, _, _, err := repository.SearchPrompts(ctx, org, "")
+		var dbErr *model.DatabaseError
+		assert.ErrorAs(t, err, &dbErr, org)
+	}
 
 	prompts, next, more, err := repository.SearchPrompts(ctx, "test", "", model.WithLimit(2))
 	require.NoError(t, err)
@@ -157,5 +159,6 @@ func TestIntegration(t *testing.T) {
 		assert.ErrorIs(t, err, model.ErrNotFound, "id %d", id)
 	}
 	_, err = repository.GetPromptByID(ctx, "unknown", 1)
-	assert.ErrorIs(t, err, model.ErrNotFound)
+	var dbErr *model.DatabaseError
+	assert.ErrorAs(t, err, &dbErr)
 }

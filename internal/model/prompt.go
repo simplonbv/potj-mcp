@@ -54,12 +54,10 @@ type Prompt struct {
 }
 
 type promptQueryFilter struct {
-	query      string
-	categories []string
-	tags       []string
-	featured   bool
-	limit      int
-	offset     int
+	query    string
+	featured bool
+	limit    int
+	offset   int
 }
 
 type PromptFilter func(*promptQueryFilter)
@@ -78,29 +76,6 @@ func WithOffset(v int) PromptFilter {
 	return func(f *promptQueryFilter) {
 		if v > 0 {
 			f.offset = v
-		}
-	}
-}
-
-// WithCategories only returns prompts in one of the given categories.
-func WithCategories(v ...string) PromptFilter {
-	return func(f *promptQueryFilter) {
-		for _, c := range v {
-			if c = strings.TrimSpace(c); c != "" {
-				f.categories = append(f.categories, c)
-			}
-		}
-	}
-}
-
-// WithTags only returns prompts carrying at least one of the given tags
-// (compared case-insensitively).
-func WithTags(v ...string) PromptFilter {
-	return func(f *promptQueryFilter) {
-		for _, t := range v {
-			if t = strings.TrimSpace(t); t != "" {
-				f.tags = append(f.tags, strings.ToLower(t))
-			}
 		}
 	}
 }
@@ -135,29 +110,14 @@ func NewPostgresPromptRepository(conn Connection) PromptRepository {
 	return PostgresPromptRepository{conn}
 }
 
-// hubTableQuery checks that the hub's prompt table exists and may be read.
-// An organization without a schema (an unknown or not yet provisioned hub),
-// or one whose schema this role has no USAGE on, has no prompts.
-const hubTableQuery = `SELECT EXISTS (
-	SELECT 1 FROM pg_catalog.pg_class c
-	JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-	WHERE n.nspname = $1 AND c.relname = $2
-		AND has_schema_privilege(n.oid, 'USAGE')
-		AND has_table_privilege(c.oid, 'SELECT'))`
-
-// hubTable returns the quoted, schema qualified name of the hub's prompt
-// table, or "" when the organization has none.
-func (r PostgresPromptRepository) hubTable(ctx context.Context, organization string) (string, error) {
+// hubTable returns the quoted, schema qualified name of the prompt table of
+// the organization's hub. The hub schema is expected to exist (hubs are
+// provisioned before their organization can sign in); if it does not, the
+// query fails with a database error.
+func hubTable(organization string) (string, error) {
 	schema, ok := HubSchema(organization)
 	if !ok {
-		return "", nil
-	}
-	var exists bool
-	if err := r.conn.QueryRow(ctx, hubTableQuery, schema, promptTable).Scan(&exists); err != nil {
-		return "", &DatabaseError{err}
-	}
-	if !exists {
-		return "", nil
+		return "", fmt.Errorf("invalid organization %q", organization)
 	}
 	return pgx.Identifier{schema, promptTable}.Sanitize(), nil
 }
@@ -188,8 +148,8 @@ func (r PostgresPromptRepository) SearchPrompts(ctx context.Context, organizatio
 		o(&flt)
 	}
 
-	table, err := r.hubTable(ctx, organization)
-	if err != nil || table == "" {
+	table, err := hubTable(organization)
+	if err != nil {
 		return nil, 0, false, err
 	}
 
@@ -205,14 +165,6 @@ func (r PostgresPromptRepository) SearchPrompts(ctx context.Context, organizatio
 		p := param("%" + escapeLike(word) + "%")
 		where = append(where, fmt.Sprintf(
 			"(title ILIKE %[1]s OR description ILIKE %[1]s OR summary ILIKE %[1]s OR body ILIKE %[1]s)", p))
-	}
-	if len(flt.categories) > 0 {
-		where = append(where, fmt.Sprintf("category = ANY(%s::text[])", param(flt.categories)))
-	}
-	if len(flt.tags) > 0 {
-		where = append(where, fmt.Sprintf(
-			"EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(tags) = 'array' THEN tags ELSE '[]'::jsonb END) AS t(tag) WHERE lower(t.tag) = ANY(%s::text[]))",
-			param(flt.tags)))
 	}
 	if flt.featured {
 		where = append(where, "featured")
@@ -247,12 +199,9 @@ func (r PostgresPromptRepository) SearchPrompts(ctx context.Context, organizatio
 }
 
 func (r PostgresPromptRepository) GetPromptByID(ctx context.Context, organization string, id int) (*Prompt, error) {
-	table, err := r.hubTable(ctx, organization)
+	table, err := hubTable(organization)
 	if err != nil {
 		return nil, err
-	}
-	if table == "" {
-		return nil, ErrNotFound
 	}
 
 	prompt := &Prompt{}

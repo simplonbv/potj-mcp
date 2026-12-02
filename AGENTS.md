@@ -37,8 +37,8 @@ newline).
   `PostgresPromptRepository`). Depends on a minimal `Connection` interface
   (`QueryRow`, `Query`) so repository methods can be unit-tested with
   `pgxmock/v6`. Every method takes the organization slug. Search filtering
-  uses functional options (`PromptFilter`: `WithCategories`, `WithTags`,
-  `WithFeatured`, `WithLimit`, `WithOffset`). Sentinel `ErrNotFound` and
+  uses functional options (`PromptFilter`: `WithFeatured`, `WithLimit`,
+  `WithOffset`). Sentinel `ErrNotFound` and
   wrapped `DatabaseError`. The comment at the top of `prompt.go` documents
   the tables and the visibility rule.
 - `internal/mcpserver/`: `NewMCPServer` initializes the `go-sdk/mcp` server and
@@ -75,9 +75,9 @@ newline).
   `org_<slug>.prompts_prompt`, plus `status = 'published' AND reach = 'all'`
   rows of `public.prompts_prompt`. Never drafts or archived prompts.
 - Queries use quoted, schema-qualified names (`pgx.Identifier`), never
-  `search_path`. Before querying, the repository checks in `pg_catalog` that
-  the hub table exists and the role has `USAGE`/`SELECT`; otherwise search
-  returns nothing and get returns `ErrNotFound`.
+  `search_path`. The hub schema is expected to exist (hubs are provisioned
+  before their organization can sign in); if it does not, or the role lacks
+  `USAGE`/`SELECT`, the query fails with a `DatabaseError`.
 
 ## Conventions and Quirks
 

@@ -10,12 +10,10 @@ import (
 )
 
 type PromptSearchInput struct {
-	Query      string   `json:"query" jsonschema:"search query for prompts; every word must appear in the title, description or text"`
-	Categories []string `json:"categories,omitempty" jsonschema:"only include prompts in one of these categories"`
-	Tags       []string `json:"tags,omitempty" jsonschema:"only include prompts with at least one of these tags"`
-	Featured   bool     `json:"featured,omitempty" jsonschema:"only include featured prompts"`
-	Offset     *int     `json:"offset,omitempty" jsonschema:"offset when batching results"`
-	BatchSize  *int     `json:"batch_size,omitempty" jsonschema:"maximum number of results to return (default 50, at most 500)"`
+	Query     string `json:"query" jsonschema:"search query for prompts; every word must appear in the title, description or text"`
+	Featured  bool   `json:"featured,omitempty" jsonschema:"only include featured prompts"`
+	Offset    *int   `json:"offset,omitempty" jsonschema:"offset when batching results"`
+	BatchSize *int   `json:"batch_size,omitempty" jsonschema:"maximum number of results to return (default 50, at most 500)"`
 }
 
 type Prompt struct {
@@ -39,10 +37,7 @@ func (t *Tools) PromptSearch(ctx context.Context, req *mcp.CallToolRequest, inpu
 		return nil, nil, err
 	}
 
-	criteria := []model.PromptFilter{
-		model.WithCategories(input.Categories...),
-		model.WithTags(input.Tags...),
-	}
+	var criteria []model.PromptFilter
 	if input.Featured {
 		criteria = append(criteria, model.WithFeatured())
 	}
