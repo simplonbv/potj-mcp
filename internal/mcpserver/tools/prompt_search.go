@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"promptsonthejob.nl/mcp/internal/auth"
@@ -9,10 +10,10 @@ import (
 )
 
 type PromptSearchInput struct {
-	Query     string `json:"query" jsonschema:"search query for prompts."`
-	Featured  bool   `json:"featured" jsonschema:"only include featured prompts"`
-	Offset    *int   `json:"offset" jsonschema:"offset when batching results"`
-	BatchSize *int   `json:"batch_size" jsonschema:"maximum number of results to return"`
+	Query     string `json:"query" jsonschema:"search query for prompts; every word must appear in the title, description or text"`
+	Featured  bool   `json:"featured,omitempty" jsonschema:"only include featured prompts"`
+	Offset    *int   `json:"offset,omitempty" jsonschema:"offset when batching results"`
+	BatchSize *int   `json:"batch_size,omitempty" jsonschema:"maximum number of results to return (default 50, at most 500)"`
 }
 
 type Prompt struct {
@@ -31,17 +32,25 @@ func (t *Tools) PromptSearch(ctx context.Context, req *mcp.CallToolRequest, inpu
 	if err := auth.RequireScope(ctx, req, auth.ScopePromptRead); err != nil {
 		return nil, nil, err
 	}
-
-	var criteria []model.PromptFilter
-	if input.Offset != nil && *input.Offset > 0 {
-		criteria = append(criteria, model.WithOffset(*input.Offset))
-	}
-	if input.BatchSize != nil && *input.BatchSize > 0 {
-		criteria = append(criteria, model.WithLimit(*input.BatchSize))
-	}
-	prompts, nextOffset, more, err := t.promptRepository.SearchPrompts(ctx, input.Query, criteria...)
+	organization, err := auth.Organization(ctx, req)
 	if err != nil {
 		return nil, nil, err
+	}
+
+	var criteria []model.PromptFilter
+	if input.Featured {
+		criteria = append(criteria, model.WithFeatured())
+	}
+	if input.Offset != nil {
+		criteria = append(criteria, model.WithOffset(*input.Offset))
+	}
+	if input.BatchSize != nil {
+		criteria = append(criteria, model.WithLimit(*input.BatchSize))
+	}
+	prompts, nextOffset, more, err := t.promptRepository.SearchPrompts(ctx, organization, input.Query, criteria...)
+	if err != nil {
+		t.logger.ErrorContext(ctx, "can not search prompts", "organization", organization, "error", err)
+		return nil, nil, errors.New("can not search prompts")
 	}
 
 	outPrompts := make([]Prompt, 0, len(prompts))
@@ -58,7 +67,6 @@ func (t *Tools) PromptSearch(ctx context.Context, req *mcp.CallToolRequest, inpu
 		NextOffset: nextOffset,
 	}
 	return nil, output, nil
-
 }
 
 var PromptSearchTool = &mcp.Tool{

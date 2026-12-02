@@ -23,12 +23,12 @@ import (
 
 type promptRepository struct{}
 
-func (promptRepository) SearchPrompts(context.Context, string, ...model.PromptFilter) ([]model.PromptEntry, int, bool, error) {
+func (promptRepository) SearchPrompts(context.Context, string, string, ...model.PromptFilter) ([]model.PromptEntry, int, bool, error) {
 	return nil, 0, false, nil
 }
 
-func (promptRepository) GetPromptByID(context.Context, int) (*model.Prompt, error) {
-	return &model.Prompt{}, nil
+func (promptRepository) GetPromptByID(_ context.Context, organization string, id int) (*model.Prompt, error) {
+	return &model.Prompt{PromptEntry: model.PromptEntry{ID: id}, Organization: organization}, nil
 }
 
 func TestHTTPToolScopes(t *testing.T) {
