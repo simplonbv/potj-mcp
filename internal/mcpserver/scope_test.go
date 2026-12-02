@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -23,12 +24,18 @@ import (
 
 type promptRepository struct{}
 
-func (promptRepository) SearchPrompts(context.Context, string, ...model.PromptFilter) ([]model.PromptEntry, int, bool, error) {
+func (promptRepository) SearchPrompts(_ context.Context, organization string, _ string, _ ...model.PromptFilter) ([]model.PromptEntry, int, bool, error) {
+	if organization != "leiden" {
+		return nil, 0, false, errors.New("unexpected organization " + organization)
+	}
 	return nil, 0, false, nil
 }
 
-func (promptRepository) GetPromptByID(context.Context, int) (*model.Prompt, error) {
-	return &model.Prompt{}, nil
+func (promptRepository) GetPromptByID(_ context.Context, organization string, id int) (*model.Prompt, error) {
+	if organization != "leiden" {
+		return nil, errors.New("unexpected organization " + organization)
+	}
+	return &model.Prompt{PromptEntry: model.PromptEntry{ID: id}, Organization: organization}, nil
 }
 
 func TestHTTPToolScopes(t *testing.T) {
@@ -118,7 +125,7 @@ func TestHTTPToolScopes(t *testing.T) {
 	require.Contains(t, response.Body.String(), `"name":"prompt_get"`)
 
 	for _, call := range []string{
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"prompt_search","arguments":{"query":"","featured":false,"offset":0,"batch_size":10}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"prompt_search","arguments":{"query":"","categories":[],"tags":[],"featured":false,"offset":0,"batch_size":10}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"prompt_get","arguments":{"id":1}}}`,
 	} {
 		for _, denied := range []string{noScope, malformedScope} {

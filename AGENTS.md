@@ -11,6 +11,15 @@ go test ./...       # unit tests (uses pgxmock, no DB required)
 golangci-lint run   # Go linter (CI uses v2.15.0)
 ```
 
+Integration test against a disposable PostgreSQL (it creates and drops
+schemas `org_test`, `org_other`, `org_nogrant`, table
+`public.prompts_prompt` and role `potj_mcp_test`):
+
+```sh
+export POTJ_TEST_DSN=postgresql://postgres:postgres@127.0.0.1:5432/postgres
+go test -tags integration ./internal/model/
+```
+
 Pre-commit and CI (`.github/workflows/ci.yaml`) run `golangci-lint` and
 `markdownlint-cli2`. Keep Markdown files compliant (wrap at 80 chars, fenced
 code block languages, blank lines around headings/lists/blocks, trailing
@@ -26,15 +35,20 @@ newline).
   `/.well-known/oauth-protected-resource`.
 - `internal/model/`: Data layer (`PromptRepository`,
   `PostgresPromptRepository`). Depends on a minimal `Connection` interface
-  (`QueryRow`) so repository methods can be unit-tested with `pgxmock/v6`.
-  Search filtering uses functional options (`PromptFilter`: `WithQuery`,
-  `WithCategory`, `WithTag`, `WithLimit`, `WithOffset`). Sentinel `ErrNotFound`
-  and wrapped `DatabaseError`.
+  (`QueryRow`, `Query`) so repository methods can be unit-tested with
+  `pgxmock/v6`. Every method takes the organization slug. Search filtering
+  uses functional options (`PromptFilter`: `WithCategories`, `WithTags`,
+  `WithFeatured`, `WithLimit`, `WithOffset`). Sentinel `ErrNotFound` and
+  wrapped `DatabaseError`. The comment at the top of `prompt.go` documents
+  the tables and the visibility rule.
 - `internal/mcpserver/`: `NewMCPServer` initializes the `go-sdk/mcp` server and
   registers tools via `tools.NewTools(logger, promptRepository).Register(...)`.
 - `internal/mcpserver/tools/`: MCP tool structs and handlers (`prompt_search`,
   `prompt_get`). Input/output schemas are derived from `json` and `jsonschema`
-  struct tags via `mcp.AddTool`.
+  struct tags via `mcp.AddTool`; fields without `omitempty` are required.
+  Handlers check the scope, then resolve the organization with
+  `auth.Organization`. Database errors are logged and returned as a generic
+  message.
 - `internal/auth/`:
   - `validator.go`: `Validator` validates JWTs against `ISSUER`, `AUDIENCE`,
     and an eagerly refreshed `jwk.Cache` (fails startup if JWKS unreachable).
@@ -51,14 +65,23 @@ newline).
     with all supported scopes.
   - `oauth.go`: PKCE `OAuthHandler` (currently unwired in `main.go`).
 
+## Tenancy and data
+
+- Prompts come from Kik-OS/kik-prompts (`prompts.Prompt`, table
+  `prompts_prompt`, a "dual model"). With `KIK_TENANCY=schemas` a hub's
+  prompts shared at "Hub" visibility live in schema `org_<slug>` (`-` becomes
+  `_`, as `kik_os.tenancy.Schemas`); everything else lives in `public`.
+- Visible to a member: `status = 'published'` rows of
+  `org_<slug>.prompts_prompt`, plus `status = 'published' AND reach = 'all'`
+  rows of `public.prompts_prompt`. Never drafts or archived prompts.
+- Queries use quoted, schema-qualified names (`pgx.Identifier`), never
+  `search_path`. Before querying, the repository checks in `pg_catalog` that
+  the hub table exists and the role has `USAGE`/`SELECT`; otherwise search
+  returns nothing and get returns `ErrNotFound`.
+
 ## Conventions and Quirks
 
 - Formatting follows `.editorconfig`: tabs for `*.go`, 4 spaces elsewhere, LF.
 - Model tests live in `package model_test` using `pgxmock.NewPool()` and
   `testify/assert` + `testify/require`.
-- Note existing WIP/quirks in the codebase before changing related code:
-  - `internal/model/prompt.go`: `SearchPrompts` is currently a stub returning
-    `nil, 0, false, nil`; `GetPromptByID` only selects `title`.
-  - `internal/mcpserver/tools/prompt_get.go`: `PromptGetOutput.Category` is
-    not populated from `prompt.Category`; `PromptSearch` ignores
-    `input.Featured` and `input.BatchSize`.
+- Tokens carry no Kik-OS user id, so authors do not see their own drafts here.
