@@ -92,6 +92,15 @@ func main() {
 					return nil
 				},
 			},
+			&cli.StringFlag{
+				Name:    "organization",
+				Aliases: []string{"o"},
+				Usage:   "Organization (hub slug) whose prompts the stdio transport serves",
+				Sources: cli.EnvVars("ORGANIZATION"),
+				Config: cli.StringConfig{
+					TrimSpace: true,
+				},
+			},
 			&cli.Uint32Flag{
 				Name:    "port",
 				Aliases: []string{"p"},
@@ -100,6 +109,11 @@ func main() {
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
+			transport := cmd.String("transport")
+			organization := cmd.String("organization")
+			if transport == "stdio" && !auth.ValidOrganization(organization) {
+				return errors.New("the stdio transport needs a valid --organization (ORGANIZATION)")
+			}
 			pool, err := model.Connect(ctx, cmd.String("dsn"))
 			if err != nil {
 				return fmt.Errorf("can not connect to database: %w", err)
@@ -107,9 +121,9 @@ func main() {
 			promptRepository := model.NewPostgresPromptRepository(pool)
 			server := mcpserver.NewMCPServer(logger, promptRepository)
 
-			transport := cmd.String("transport")
 			if transport == "stdio" {
-				return server.Run(auth.WithStdioScopes(ctx), &mcp.StdioTransport{})
+				ctx = auth.WithStdioOrganization(auth.WithStdioScopes(ctx), organization)
+				return server.Run(ctx, &mcp.StdioTransport{})
 
 			} else {
 				issuer := cmd.String("issuer")

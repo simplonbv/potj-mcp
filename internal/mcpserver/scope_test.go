@@ -58,14 +58,22 @@ func TestHTTPToolScopes(t *testing.T) {
 	require.NoError(t, err)
 	handler := validator.Protect("https://example.com/.well-known/oauth-protected-resource", stream)
 
-	token := func(scope any) string {
+	tokenFor := func(scope, organization any) string {
 		t.Helper()
-		claims, err := jwt.NewBuilder().Issuer(issuer.URL).Audience([]string{"gallery"}).
-			Subject("user").Expiration(time.Now().Add(time.Minute)).Claim("scope", scope).Build()
+		builder := jwt.NewBuilder().Issuer(issuer.URL).Audience([]string{"gallery"}).
+			Subject("user").Expiration(time.Now().Add(time.Minute)).Claim("scope", scope)
+		if organization != nil {
+			builder = builder.Claim(auth.OrganizationClaim, organization)
+		}
+		claims, err := builder.Build()
 		require.NoError(t, err)
 		signed, err := jwt.Sign(claims, jwt.WithKey(jwa.EdDSA, signingKey))
 		require.NoError(t, err)
 		return string(signed)
+	}
+	token := func(scope any) string {
+		t.Helper()
+		return tokenFor(scope, map[string]any{"leiden": map[string]any{"id": "1234"}})
 	}
 	reader, noScope := token(auth.ScopePromptRead), token("")
 	malformedScope := token([]string{"unrelated", auth.ScopePromptRead, "another"})
@@ -90,6 +98,10 @@ func TestHTTPToolScopes(t *testing.T) {
 	const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
 	require.Equal(t, http.StatusUnauthorized, post("", initialize).Code)
 	require.Equal(t, http.StatusUnauthorized, post("invalid", initialize).Code)
+	for _, organization := range []any{nil, "", []string{"leiden", "utrecht"}, "Leiden", "org; drop table"} {
+		require.Equal(t, http.StatusForbidden, post(tokenFor(auth.ScopePromptRead, organization), initialize).Code,
+			"organization %v", organization)
+	}
 	response := post(reader, initialize)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	sessionID = response.Header().Get("Mcp-Session-Id")
@@ -106,7 +118,7 @@ func TestHTTPToolScopes(t *testing.T) {
 	require.Contains(t, response.Body.String(), `"name":"prompt_get"`)
 
 	for _, call := range []string{
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"prompt_search","arguments":{"query":"","categories":[],"tags":[],"featured":false,"offset":0,"batch_size":10}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"prompt_search","arguments":{"query":"","featured":false,"offset":0,"batch_size":10}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"prompt_get","arguments":{"id":1}}}`,
 	} {
 		for _, denied := range []string{noScope, malformedScope} {
@@ -128,7 +140,7 @@ func TestLocalToolScopes(t *testing.T) {
 		defer cancel()
 		serverCtx := ctx
 		if grant {
-			serverCtx = auth.WithStdioScopes(ctx)
+			serverCtx = auth.WithStdioOrganization(auth.WithStdioScopes(ctx), "leiden")
 		}
 		server := mcpserver.NewMCPServer(slog.Default(), promptRepository{})
 		serverTransport, clientTransport := mcp.NewInMemoryTransports()

@@ -79,16 +79,3 @@ func ExtractScopes(token jwt.Token) []string {
 	scope, _ := scopeVal.(string)
 	return strings.Fields(scope)
 }
-
-// Map a department scope to a department name
-func DepartmentFromScopes(scopes []string) string {
-	for _, s := range scopes {
-		switch s {
-		case "read:engineering":
-			return "engineering"
-		case "read:hr":
-			return "hr"
-		}
-	}
-	return ""
-}
