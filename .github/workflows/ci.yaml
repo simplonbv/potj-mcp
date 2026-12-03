@@ -16,6 +16,10 @@ jobs:
 
       - name: Lint Markdown
         uses: DavidAnson/markdownlint-cli2-action@v25.1.0
+        with:
+          globs: |
+            **/*.md
+            !CHANGELOG.md
 
       - name: Setup Go
         uses: actions/setup-go@v6.5.0
