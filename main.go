@@ -20,6 +20,7 @@ import (
 	"github.com/pardot/oidc/discovery"
 	"github.com/urfave/cli/v3"
 	"promptsonthejob.nl/mcp/internal/auth"
+	"promptsonthejob.nl/mcp/internal/embeddings"
 	"promptsonthejob.nl/mcp/internal/health"
 	"promptsonthejob.nl/mcp/internal/mcpserver"
 	"promptsonthejob.nl/mcp/internal/model"
@@ -50,7 +51,8 @@ func isHttpUrl(ctx context.Context, c *cli.Command, s string) error {
 }
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	// Not stdout: that is the MCP stream of the stdio transport.
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	cmd := &cli.Command{
 		Name:                   "Prompts on the Job MCP server",
@@ -105,6 +107,20 @@ func main() {
 					TrimSpace: true,
 				},
 			},
+			&cli.StringFlag{
+				Name:    "embedding-url",
+				Usage:   "Base URL of the embedding server; without one a search only looks at words",
+				Sources: cli.EnvVars("PROMPTS_EMBEDDING_URL"),
+				Config: cli.StringConfig{
+					TrimSpace: true,
+				},
+				Action: func(ctx context.Context, c *cli.Command, s string) error {
+					if s == "" {
+						return nil
+					}
+					return isHttpUrl(ctx, c, s)
+				},
+			},
 			&cli.Uint32Flag{
 				Name:    "port",
 				Aliases: []string{"p"},
@@ -125,6 +141,14 @@ func main() {
 	}
 }
 
+// newEmbedder returns nil if no embedding server is configured.
+func newEmbedder(cmd *cli.Command) embeddings.Embedder {
+	if url := cmd.String("embedding-url"); url != "" {
+		return embeddings.NewClient(url)
+	}
+	return nil
+}
+
 // runStdio serves one trusted local client. It has no token, so it gets all
 // scopes and the organization from the --organization flag.
 func runStdio(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
@@ -137,7 +161,7 @@ func runStdio(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error 
 		return fmt.Errorf("can not connect to database: %w", err)
 	}
 	defer pool.Close()
-	server := mcpserver.NewMCPServer(logger, model.NewPostgresPromptRepository(pool))
+	server := mcpserver.NewMCPServer(logger, model.NewPostgresPromptRepository(pool), newEmbedder(cmd))
 	ctx = auth.WithStdioOrganization(auth.WithStdioScopes(ctx), organization)
 	return server.Run(ctx, &mcp.StdioTransport{})
 }
@@ -160,7 +184,7 @@ func runHTTP(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
 		logger.Warn("database not reachable at startup", "error", err)
 	}
 	cancel()
-	server := mcpserver.NewMCPServer(logger, model.NewPostgresPromptRepository(pool))
+	server := mcpserver.NewMCPServer(logger, model.NewPostgresPromptRepository(pool), newEmbedder(cmd))
 
 	issuer := cmd.String("issuer")
 	baseUrl := cmd.String("url")

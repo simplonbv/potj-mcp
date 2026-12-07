@@ -4,18 +4,22 @@ import (
 	"log/slog"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"promptsonthejob.nl/mcp/internal/embeddings"
 	"promptsonthejob.nl/mcp/internal/model"
 )
 
 type Tools struct {
 	logger           *slog.Logger
 	promptRepository model.PromptRepository
+	// embedder is nil if there is no embedding server.
+	embedder embeddings.Embedder
 }
 
-func NewTools(logger *slog.Logger, promptRepository model.PromptRepository) *Tools {
+func NewTools(logger *slog.Logger, promptRepository model.PromptRepository, embedder embeddings.Embedder) *Tools {
 	return &Tools{
 		logger,
 		promptRepository,
+		embedder,
 	}
 }
 

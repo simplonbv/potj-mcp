@@ -2,11 +2,13 @@ package model
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"promptsonthejob.nl/mcp/internal/embeddings"
 )
 
 // Prompts live in the Kik-OS "Prompts" app (kik-prompts, model
@@ -54,10 +56,11 @@ type Prompt struct {
 }
 
 type promptQueryFilter struct {
-	query    string
-	featured bool
-	limit    int
-	offset   int
+	query     string
+	embedding []float32
+	featured  bool
+	limit     int
+	offset    int
 }
 
 type PromptFilter func(*promptQueryFilter)
@@ -87,9 +90,18 @@ func WithFeatured() PromptFilter {
 	}
 }
 
+// WithEmbedding also finds prompts with a meaning close to that of the query.
+// v is the embedding of the query; without one only its words are used.
+func WithEmbedding(v []float32) PromptFilter {
+	return func(f *promptQueryFilter) {
+		f.embedding = v
+	}
+}
+
 type PromptRepository interface {
 	// Search for prompts visible to the given organization, filtered by
-	// optional criteria
+	// optional criteria. The results are sorted by relevance, or featured and
+	// newest first if the query is empty.
 	//
 	// Returns a tuple of:
 	//  - the list of prompts
@@ -127,7 +139,7 @@ func hubTable(organization string) (string, error) {
 // See the comment at the top of this file.
 func visiblePrompts(hubTable string) string {
 	const columns = `id, title, COALESCE(NULLIF(description, ''), summary) AS description,
-		summary, category, body, featured, tags, created_at`
+		summary, category, body, featured, tags, created_at, embedding_vector, embedding_model`
 	central := pgx.Identifier{centralSchema, promptTable}.Sanitize()
 	return fmt.Sprintf(`WITH visible AS (
 	SELECT %[1]s, true AS in_hub FROM %[2]s WHERE status = 'published'
@@ -142,8 +154,62 @@ func escapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
+// sqlParams collects the parameters of a query.
+type sqlParams []any
+
+// add returns the placeholder for v.
+func (p *sqlParams) add(v any) string {
+	*p = append(*p, v)
+	return fmt.Sprintf("$%d", len(*p))
+}
+
+// relevantPrompts is a common table expression "found" with the visible
+// prompts a search finds, following ADR-003 (prompts-on-the-job) and
+// prompts/search.py (kik-prompts). A prompt is found if it contains every word
+// of the query, in any order, or if its embedding is close enough to that of
+// the query. text_match is 2 with every word in the title, 1 with every word
+// anywhere in the text, and 0 if only the meaning is similar.
+func relevantPrompts(flt promptQueryFilter, params *sqlParams) (string, error) {
+	// A query with only common words has no text match.
+	inTitle, inText := "false", "false"
+	if words := searchWords(flt.query); len(words) > 0 {
+		var title, text []string
+		for _, word := range words {
+			p := params.add("%" + escapeLike(word) + "%")
+			title = append(title, "title ILIKE "+p)
+			text = append(text, fmt.Sprintf(
+				"(title ILIKE %[1]s OR description ILIKE %[1]s OR summary ILIKE %[1]s OR body ILIKE %[1]s)", p))
+		}
+		inTitle, inText = strings.Join(title, " AND "), strings.Join(text, " AND ")
+	}
+
+	distance, closeEnough := "NULL::float8", ""
+	if flt.embedding != nil {
+		// The text form of a pgvector value is a JSON list.
+		vector, err := json.Marshal(flt.embedding)
+		if err != nil {
+			return "", fmt.Errorf("invalid embedding: %w", err)
+		}
+		// No distance to a vector of another model: it would mean nothing, or
+		// fail on its size.
+		distance = fmt.Sprintf(
+			"CASE WHEN embedding_model = %s THEN embedding_vector OPERATOR(public.<=>) %s::text::public.vector END",
+			params.add(embeddings.ModelName), params.add(string(vector)))
+		closeEnough = fmt.Sprintf(" OR distance <= %s::float8", params.add(embeddings.MaxDistance))
+	}
+
+	return fmt.Sprintf(`, scored AS (
+	SELECT id, title, description, featured, created_at,
+		CASE WHEN %s THEN 2 WHEN %s THEN 1 ELSE 0 END AS text_match,
+		%s AS distance
+	FROM visible
+), found AS (
+	SELECT * FROM scored WHERE text_match > 0%s
+)`, inTitle, inText, distance, closeEnough), nil
+}
+
 func (r PostgresPromptRepository) SearchPrompts(ctx context.Context, organization string, q string, args ...PromptFilter) ([]PromptEntry, int, bool, error) {
-	flt := promptQueryFilter{query: q, limit: 50}
+	flt := promptQueryFilter{query: strings.TrimSpace(q), limit: 50}
 	for _, o := range args {
 		o(&flt)
 	}
@@ -153,31 +219,26 @@ func (r PostgresPromptRepository) SearchPrompts(ctx context.Context, organizatio
 		return nil, 0, false, err
 	}
 
-	var where []string
-	var params []any
-	param := func(v any) string {
-		params = append(params, v)
-		return fmt.Sprintf("$%d", len(params))
+	var params sqlParams
+	sql := visiblePrompts(table)
+	// Without a query: featured prompts first, then newest first.
+	from, order := "visible", "featured DESC, created_at DESC, id DESC"
+	if flt.query != "" {
+		relevant, err := relevantPrompts(flt, &params)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		sql += relevant
+		// Prompts without a distance come last in their group.
+		from, order = "found", "text_match DESC, distance ASC NULLS LAST, created_at DESC, id DESC"
 	}
-	// Every word of the query must appear in the title, description, summary
-	// or text of the prompt.
-	for _, word := range strings.Fields(flt.query) {
-		p := param("%" + escapeLike(word) + "%")
-		where = append(where, fmt.Sprintf(
-			"(title ILIKE %[1]s OR description ILIKE %[1]s OR summary ILIKE %[1]s OR body ILIKE %[1]s)", p))
-	}
+	sql += "\nSELECT id, title, description FROM " + from
 	if flt.featured {
-		where = append(where, "featured")
+		sql += "\nWHERE featured"
 	}
-
-	sql := visiblePrompts(table) + "\nSELECT id, title, description FROM visible"
-	if len(where) > 0 {
-		sql += "\nWHERE " + strings.Join(where, "\n\tAND ")
-	}
-	// Featured prompts first, then newest first like the gallery. One more
-	// row than asked for tells whether there is another batch.
-	sql += fmt.Sprintf("\nORDER BY featured DESC, created_at DESC, id DESC\nLIMIT %s OFFSET %s",
-		param(flt.limit+1), param(flt.offset))
+	// One more row than asked for tells whether there is another batch.
+	sql += fmt.Sprintf("\nORDER BY %s\nLIMIT %s OFFSET %s",
+		order, params.add(flt.limit+1), params.add(flt.offset))
 
 	rows, err := r.conn.Query(ctx, sql, params...)
 	if err != nil {

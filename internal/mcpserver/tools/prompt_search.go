@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"promptsonthejob.nl/mcp/internal/auth"
@@ -10,7 +11,7 @@ import (
 )
 
 type PromptSearchInput struct {
-	Query     string `json:"query" jsonschema:"search query for prompts; every word must appear in the title, description or text"`
+	Query     string `json:"query" jsonschema:"what to find prompts for, preferably in Dutch: a short description of the task, or words from the prompt such as a name or acronym. Leave empty to list all prompts"`
 	Featured  bool   `json:"featured,omitempty" jsonschema:"only include featured prompts"`
 	Offset    *int   `json:"offset,omitempty" jsonschema:"offset when batching results"`
 	BatchSize *int   `json:"batch_size,omitempty" jsonschema:"maximum number of results to return (default 50, at most 500)"`
@@ -47,7 +48,17 @@ func (t *Tools) PromptSearch(ctx context.Context, req *mcp.CallToolRequest, inpu
 	if input.BatchSize != nil {
 		criteria = append(criteria, model.WithLimit(*input.BatchSize))
 	}
-	prompts, nextOffset, more, err := t.promptRepository.SearchPrompts(ctx, organization, input.Query, criteria...)
+	// The same trimmed query as kik-prompts embeds.
+	query := strings.TrimSpace(input.Query)
+	if query != "" && t.embedder != nil {
+		embedding, err := t.embedder.EmbedQuery(ctx, query)
+		if err != nil {
+			t.logger.WarnContext(ctx, "no embedding for a search, only using its words", "error", err)
+		} else {
+			criteria = append(criteria, model.WithEmbedding(embedding))
+		}
+	}
+	prompts, nextOffset, more, err := t.promptRepository.SearchPrompts(ctx, organization, query, criteria...)
 	if err != nil {
 		t.logger.ErrorContext(ctx, "can not search prompts", "organization", organization, "error", err)
 		return nil, nil, errors.New("can not search prompts")
@@ -72,5 +83,5 @@ func (t *Tools) PromptSearch(ctx context.Context, req *mcp.CallToolRequest, inpu
 var PromptSearchTool = &mcp.Tool{
 	Name:        "prompt_search",
 	Title:       "Search for prompts",
-	Description: "Search for prompts that help to accomplish a common task.",
+	Description: "Search for prompts that help to accomplish a common task. Finds prompts that contain the words of the query or have a similar meaning, most relevant first.",
 }

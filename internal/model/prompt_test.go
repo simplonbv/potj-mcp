@@ -114,10 +114,15 @@ func TestSearchPromptsDefaults(t *testing.T) {
 
 func TestSearchPromptsFilters(t *testing.T) {
 	mock := newMock(t)
-	mock.ExpectQuery(regexp.QuoteMeta(`WHERE (title ILIKE $1 OR description ILIKE $1 OR summary ILIKE $1 OR body ILIKE $1)
-	AND (title ILIKE $2 OR description ILIKE $2 OR summary ILIKE $2 OR body ILIKE $2)
-	AND featured
-ORDER BY featured DESC, created_at DESC, id DESC
+	mock.ExpectQuery(regexp.QuoteMeta(`CASE WHEN title ILIKE $1 AND title ILIKE $2 THEN 2
+		WHEN (title ILIKE $1 OR description ILIKE $1 OR summary ILIKE $1 OR body ILIKE $1)
+		AND (title ILIKE $2 OR description ILIKE $2 OR summary ILIKE $2 OR body ILIKE $2) THEN 1
+		ELSE 0 END AS text_match,
+	NULL::float8 AS distance FROM visible
+), found AS ( SELECT * FROM scored WHERE text_match > 0 )
+SELECT id, title, description FROM found
+WHERE featured
+ORDER BY text_match DESC, distance ASC NULLS LAST, created_at DESC, id DESC
 LIMIT $3 OFFSET $4`)).
 		WithArgs(`%bake%`, `%100\%\_\\%`, 3, 4).
 		WillReturnRows(mock.NewRows([]string{"id", "title", "description"}).
@@ -131,6 +136,20 @@ LIMIT $3 OFFSET $4`)).
 	assert.Len(t, prompts, 2)
 	assert.Equal(t, 6, next)
 	assert.True(t, more)
+}
+
+func TestSearchPromptsEmbedding(t *testing.T) {
+	for query, words := range map[string][]any{"de brief": {"%brief%"}, "de het": nil} {
+		mock := newMock(t)
+		mock.ExpectQuery(`embedding_model = \$\d THEN embedding_vector OPERATOR\(public\.<=>\) \$\d::text::public\.vector END AS distance` +
+			`.*WHERE text_match > 0 OR distance <= \$\d::float8 \)`).
+			WithArgs(append(words, "clips/e5-small-trm-nl", "[0.5,-1]", 0.47, 51, 0)...).
+			WillReturnRows(mock.NewRows([]string{"id", "title", "description"}))
+		repository := model.NewPostgresPromptRepository(mock)
+		_, _, _, err := repository.SearchPrompts(context.Background(), "leiden", query,
+			model.WithEmbedding([]float32{0.5, -1}))
+		require.NoError(t, err)
+	}
 }
 
 func TestSearchPromptsLimitBounds(t *testing.T) {

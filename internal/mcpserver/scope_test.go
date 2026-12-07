@@ -32,7 +32,7 @@ func (promptRepository) GetPromptByID(_ context.Context, organization string, id
 }
 
 func TestHTTPToolScopes(t *testing.T) {
-	server := mcpserver.NewMCPServer(slog.Default(), promptRepository{})
+	server := mcpserver.NewMCPServer(slog.Default(), promptRepository{}, nil)
 	stream := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{JSONResponse: true})
 	pub, priv, err := ed25519.GenerateKey(nil)
@@ -142,7 +142,7 @@ func TestLocalToolScopes(t *testing.T) {
 		if grant {
 			serverCtx = auth.WithStdioOrganization(auth.WithStdioScopes(ctx), "leiden")
 		}
-		server := mcpserver.NewMCPServer(slog.Default(), promptRepository{})
+		server := mcpserver.NewMCPServer(slog.Default(), promptRepository{}, nil)
 		serverTransport, clientTransport := mcp.NewInMemoryTransports()
 		serverSession, err := server.Connect(serverCtx, serverTransport, nil)
 		require.NoError(t, err)
