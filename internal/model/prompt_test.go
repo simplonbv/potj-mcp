@@ -67,12 +67,12 @@ func TestGetPromptByIDDatabaseError(t *testing.T) {
 func TestGetPromptByID(t *testing.T) {
 	for _, inHub := range []bool{true, false} {
 		mock := newMock(t)
-		columns := []string{"id", "title", "description", "category", "body", "featured", "in_hub"}
+		columns := []string{"id", "title", "description", "category", "tags", "body", "featured", "in_hub"}
 		mock.ExpectQuery(regexp.QuoteMeta(`FROM "org_den_haag"."prompts_prompt" WHERE status = 'published'
 	UNION ALL`) + `.*` + regexp.QuoteMeta(`FROM "public"."prompts_prompt" WHERE status = 'published' AND reach = 'all'`) +
 			`.*WHERE id = \$1`).
 			WithArgs(7).
-			WillReturnRows(mock.NewRows(columns).AddRow(7, "Bake a Cake", "Baking", "recipe", "You are a baker", true, inHub))
+			WillReturnRows(mock.NewRows(columns).AddRow(7, "Bake a Cake", "Baking", "recipe", []string{"oven"}, "You are a baker", true, inHub))
 
 		repository := model.NewPostgresPromptRepository(mock)
 		prompt, err := repository.GetPromptByID(context.Background(), "den-haag", 7)
@@ -82,6 +82,7 @@ func TestGetPromptByID(t *testing.T) {
 			PromptEntry: model.PromptEntry{ID: 7, Title: "Bake a Cake", Description: "Baking"},
 			Type:        model.PromptTypeUser,
 			Category:    "recipe",
+			Tags:        []string{"oven"},
 			Prompt:      "You are a baker",
 			Featured:    true,
 		}
@@ -122,16 +123,16 @@ func TestSearchPromptsFilters(t *testing.T) {
 	NULL::float8 AS distance FROM visible
 ), found AS ( SELECT * FROM scored WHERE text_match > 0 )
 SELECT id, title, description FROM found
-WHERE featured
+WHERE featured AND category = $3 AND tags @> $4::jsonb
 ORDER BY text_match DESC, distance ASC NULLS LAST, created_at DESC, id DESC
-LIMIT $3 OFFSET $4`)).
-		WithArgs(`%bake%`, `%100\%\_\\%`, 3, 4).
+LIMIT $5 OFFSET $6`)).
+		WithArgs(`%bake%`, `%100\%\_\\%`, "reply", `["brief","sociaal \"domein\""]`, 3, 4).
 		WillReturnRows(mock.NewRows([]string{"id", "title", "description"}).
 			AddRow(1, "One", "").AddRow(2, "Two", "").AddRow(3, "Three", ""))
 
 	repository := model.NewPostgresPromptRepository(mock)
 	prompts, next, more, err := repository.SearchPrompts(context.Background(), "leiden", `  bake 100%_\ `,
-		model.WithFeatured(),
+		model.WithFeatured(), model.WithCategory("reply"), model.WithTags("brief", `sociaal "domein"`),
 		model.WithOffset(4), model.WithLimit(2))
 	require.NoError(t, err)
 	assert.Len(t, prompts, 2)
@@ -173,23 +174,13 @@ func TestSearchPromptsDatabaseError(t *testing.T) {
 	assert.ErrorAs(t, err, &dbErr)
 }
 
-// The type, category and tags are ignored for now.
-func TestSearchPromptsIgnoredFilters(t *testing.T) {
+// The type is ignored for now.
+func TestSearchPromptsIgnoredType(t *testing.T) {
 	mock := newMock(t)
 	mock.ExpectQuery(`SELECT id, title, description FROM visible\s+ORDER BY`).WithArgs(51, 0).
 		WillReturnRows(mock.NewRows([]string{"id", "title", "description"}))
 	repository := model.NewPostgresPromptRepository(mock)
 	_, _, _, err := repository.SearchPrompts(context.Background(), "leiden", "",
-		model.WithType(model.PromptTypeSystem), model.WithCategory("reply"), model.WithTags("brief", "klacht"))
+		model.WithType(model.PromptTypeSystem))
 	require.NoError(t, err)
-}
-
-func TestListCategoriesAndTags(t *testing.T) {
-	repository := model.NewPostgresPromptRepository(newMock(t))
-	categories, err := repository.ListCategories(context.Background(), "leiden")
-	require.NoError(t, err)
-	assert.Contains(t, categories, "reply")
-	tags, err := repository.ListTags(context.Background(), "leiden")
-	require.NoError(t, err)
-	assert.Contains(t, tags, "brief")
 }

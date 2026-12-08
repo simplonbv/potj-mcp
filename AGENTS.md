@@ -14,8 +14,8 @@ docker build -f Containerfile -t potj/gomcp:dev .
 
 Integration test against a disposable PostgreSQL with pgvector, such as the
 `pgvector/pgvector` image (it creates and drops schemas `org_test`,
-`org_other`, `org_nogrant`, table `public.prompts_prompt` and role
-`potj_mcp_test`):
+`org_other`, `org_nogrant`, tables `prompts_prompt`, `prompts_setting` and
+`prompts_tag` in `public`, and role `potj_mcp_test`):
 
 ```sh
 export POTJ_TEST_DSN=postgresql://postgres:postgres@127.0.0.1:5432/postgres
@@ -100,9 +100,17 @@ kik-prompts, in the same order. The reference is its `prompts/search.py` and
 
 Without an embedding server, or if it fails or runs another model, a search
 only looks at words. An empty query lists all prompts, featured and newest
-first. The `type`, `category` and `tags` parameters are accepted but ignored in
-the model for now, `category_list` and `tag_list` return dummy values, and the
-type of every prompt is `user`. `promptSearchSchema` sets the valid values and
+first.
+
+`category` and `tags` filter on ids (the keys of kik-prompts), as returned by
+`category_list` and `tag_list`. A prompt must have all given tags.
+`category_list` returns what an administrator saved in the settings of
+kik-prompts; if it is empty, they still have to do that. Do not copy the names
+of the categories to this repository. `tag_list` only returns tags of prompts
+the organization can see. Titles are always Dutch.
+
+The `type` parameter is accepted but ignored in the model for now, and the type
+of every prompt is `user`. `promptSearchSchema` sets the valid values and
 the default of `type`. The `#tag` and `n:author` searches of the gallery
 are not supported.
 
@@ -145,6 +153,9 @@ With stdio no metrics are collected.
   `USAGE`/`SELECT`, the query fails with a `DatabaseError`.
 - TLS to the issuer uses Go's default roots, so `SSL_CERT_FILE` /
   `SSL_CERT_DIR` add a custom CA on Linux. Nothing overrides the roots.
+- The names of categories (`prompts_setting`) and tags (`prompts_tag`) are in
+  `public`, shared by all hubs. `prompts_tag` also has tags of drafts and other
+  hubs, so never return it unfiltered.
 
 ## Conventions and Quirks
 

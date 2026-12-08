@@ -33,11 +33,11 @@ func (promptRepository) GetPromptByID(_ context.Context, organization string, id
 	return &model.Prompt{PromptEntry: model.PromptEntry{ID: id}, Organization: organization}, nil
 }
 
-func (promptRepository) ListCategories(context.Context, string) ([]string, error) {
+func (promptRepository) ListCategories(context.Context, string) ([]model.Category, error) {
 	return nil, nil
 }
 
-func (promptRepository) ListTags(context.Context, string) ([]string, error) {
+func (promptRepository) ListTags(context.Context, string) ([]model.Tag, error) {
 	return nil, nil
 }
 
