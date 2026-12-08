@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.0](https://github.com/simplonbv/potj-mcp/compare/v1.1.0...v1.2.0) (2026-12-08)
+
+
+### Features
+
+* **tool:** prepare for categories, tags and prompt types ([#20](https://github.com/simplonbv/potj-mcp/issues/20)) ([85dd48f](https://github.com/simplonbv/potj-mcp/commit/85dd48f8ae3e752f47ed2544f942becf05e9d99f))
+* **tool:** support categories and tags ([#26](https://github.com/simplonbv/potj-mcp/issues/26)) ([5b7cbe3](https://github.com/simplonbv/potj-mcp/commit/5b7cbe360eb90ced52c921538acc05470006c765))
+
 ## [1.1.0](https://github.com/simplonbv/potj-mcp/compare/v1.0.0...v1.1.0) (2026-12-08)
 
 
