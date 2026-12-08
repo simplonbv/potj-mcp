@@ -17,7 +17,6 @@ import (
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
-	"github.com/pardot/oidc/discovery"
 	"github.com/urfave/cli/v3"
 	"promptsonthejob.nl/mcp/internal/auth"
 	"promptsonthejob.nl/mcp/internal/embeddings"
@@ -195,12 +194,12 @@ func runHTTP(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
 
 	// TLS to the issuer uses Go's default roots: on Linux these honour
 	// SSL_CERT_FILE / SSL_CERT_DIR, which is how a custom CA is added.
-	clnt, err := discovery.NewClient(ctx, issuer)
+	jwksUrl, err := auth.DiscoverJWKSURL(ctx, issuer)
 	if err != nil {
 		return fmt.Errorf("can not retrieve issuer metadata: %w", err)
 	}
 
-	validator, err := auth.NewValidator(ctx, issuer, clnt.Metadata().JWKSURI, audience)
+	validator, err := auth.NewValidator(ctx, issuer, jwksUrl, audience)
 	if err != nil {
 		return fmt.Errorf("can not initialize authentication: %w", err)
 	}

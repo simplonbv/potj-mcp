@@ -64,6 +64,8 @@ newline).
   `auth.Organization`. Database errors are logged and returned as a generic
   message.
 - `internal/auth/`:
+  - `discovery.go`: `DiscoverJWKSURL` reads the JWKS URL from the metadata of
+    `ISSUER`.
   - `validator.go`: `Validator` validates JWTs against `ISSUER`, `AUDIENCE`,
     and an eagerly refreshed `jwk.Cache` (fails startup if JWKS unreachable).
   - `organization.go`: `OrganizationFromClaim` accepts the `organization`
@@ -77,7 +79,6 @@ newline).
     usable organization (403).
   - `scope.go`: Tool handlers check scopes on each call. Trusted stdio starts
     with all supported scopes.
-  - `oauth.go`: PKCE `OAuthHandler` (currently unwired in `main.go`).
 
 ## Search
 
