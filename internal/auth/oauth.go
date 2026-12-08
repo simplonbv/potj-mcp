@@ -68,6 +68,7 @@ func (o *OAuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		Name:     o.stateCookie,
 		Value:    state,
 		Path:     "/",
+		Secure:   true,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 	})
@@ -77,6 +78,7 @@ func (o *OAuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		Name:     o.pkceCookie,
 		Value:    verifier,
 		Path:     "/",
+		Secure:   true,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 	})
