@@ -48,9 +48,9 @@ newline).
   `PostgresPromptRepository`). Depends on a minimal `Connection` interface
   (`QueryRow`, `Query`) so repository methods can be unit-tested with
   `pgxmock/v6`. Every method takes the organization slug. Search filtering uses
-  functional options (`PromptFilter`: `WithCategory`, `WithTags`,
-  `WithFeatured`, `WithLimit`, `WithOffset`, `WithEmbedding`). Sentinel
-  `ErrNotFound` and wrapped `DatabaseError`. The comment at the top of
+  functional options (`PromptFilter`: `WithType`, `WithCategory`,
+  `WithTags`, `WithFeatured`, `WithLimit`, `WithOffset`, `WithEmbedding`).
+  Sentinel `ErrNotFound` and wrapped `DatabaseError`. The comment at the top of
   `prompt.go` documents the tables and the visibility rule.
 - `internal/embeddings/`: client for the Text Embeddings Inference server that
   makes the embedding of a query, and the constants of the embedding model.
@@ -97,9 +97,11 @@ kik-prompts, in the same order. The reference is its `prompts/search.py` and
 
 Without an embedding server, or if it fails or runs another model, a search
 only looks at words. An empty query lists all prompts, featured and newest
-first. The `category` and `tags` parameters are accepted but ignored in the
-model for now, and `category_list` and `tag_list` return dummy values. The
-`#tag` and `n:author` searches of the gallery are not supported.
+first. The `type`, `category` and `tags` parameters are accepted but ignored in
+the model for now, `category_list` and `tag_list` return dummy values, and the
+type of every prompt is `user`. `promptSearchSchema` sets the valid values and
+the default of `type`. The `#tag` and `n:author` searches of the gallery
+are not supported.
 
 ## Tenancy and data
 

@@ -67,7 +67,7 @@ func TestGetPromptByIDDatabaseError(t *testing.T) {
 func TestGetPromptByID(t *testing.T) {
 	for _, inHub := range []bool{true, false} {
 		mock := newMock(t)
-			columns := []string{"id", "title", "description", "category", "body", "featured", "in_hub"}
+		columns := []string{"id", "title", "description", "category", "body", "featured", "in_hub"}
 		mock.ExpectQuery(regexp.QuoteMeta(`FROM "org_den_haag"."prompts_prompt" WHERE status = 'published'
 	UNION ALL`) + `.*` + regexp.QuoteMeta(`FROM "public"."prompts_prompt" WHERE status = 'published' AND reach = 'all'`) +
 			`.*WHERE id = \$1`).
@@ -80,6 +80,7 @@ func TestGetPromptByID(t *testing.T) {
 		require.NotNil(t, prompt)
 		want := &model.Prompt{
 			PromptEntry: model.PromptEntry{ID: 7, Title: "Bake a Cake", Description: "Baking"},
+			Type:        model.PromptTypeUser,
 			Category:    "recipe",
 			Prompt:      "You are a baker",
 			Featured:    true,
@@ -172,14 +173,14 @@ func TestSearchPromptsDatabaseError(t *testing.T) {
 	assert.ErrorAs(t, err, &dbErr)
 }
 
-// The category and tags are ignored for now.
-func TestSearchPromptsCategoryAndTags(t *testing.T) {
+// The type, category and tags are ignored for now.
+func TestSearchPromptsIgnoredFilters(t *testing.T) {
 	mock := newMock(t)
 	mock.ExpectQuery(`SELECT id, title, description FROM visible\s+ORDER BY`).WithArgs(51, 0).
 		WillReturnRows(mock.NewRows([]string{"id", "title", "description"}))
 	repository := model.NewPostgresPromptRepository(mock)
 	_, _, _, err := repository.SearchPrompts(context.Background(), "leiden", "",
-		model.WithCategory("reply"), model.WithTags("brief", "klacht"))
+		model.WithType(model.PromptTypeSystem), model.WithCategory("reply"), model.WithTags("brief", "klacht"))
 	require.NoError(t, err)
 }
 

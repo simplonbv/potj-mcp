@@ -159,6 +159,7 @@ func TestIntegration(t *testing.T) {
 	assert.Equal(t, &model.Prompt{
 		PromptEntry:  model.PromptEntry{ID: 1, Title: "Hub cake", Description: "summary of Hub cake"},
 		Organization: "test",
+		Type:         model.PromptTypeUser,
 		Category:     "recipe",
 		Prompt:       "body of Hub cake",
 	}, prompt)

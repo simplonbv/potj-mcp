@@ -14,13 +14,14 @@ type PromptGetInput struct {
 }
 
 type PromptGetOutput struct {
-	ID           int    `json:"id" jsonschema:"id of the prompt"`
-	Title        string `json:"title" jsonschema:"title of the prompt"`
-	Description  string `json:"description" jsonschema:"what the prompt is for"`
-	Organization string `json:"organization" jsonschema:"organization the prompt is shared in; empty when shared with every organization"`
-	Category     string `json:"category" jsonschema:"category of the prompt"`
-	Prompt       string `json:"prompt_text" jsonschema:"the prompt text itself"`
-	Featured     bool   `json:"featured" jsonschema:"whether the prompt is featured"`
+	ID           int              `json:"id" jsonschema:"id of the prompt"`
+	Title        string           `json:"title" jsonschema:"title of the prompt"`
+	Description  string           `json:"description" jsonschema:"what the prompt is for"`
+	Organization string           `json:"organization" jsonschema:"organization the prompt is shared in; empty when shared with every organization"`
+	Type         model.PromptType `json:"type" jsonschema:"user for a user prompt, system for a system prompt. Not supported yet: always user"`
+	Category     string           `json:"category" jsonschema:"category of the prompt"`
+	Prompt       string           `json:"prompt_text" jsonschema:"the prompt text itself"`
+	Featured     bool             `json:"featured" jsonschema:"whether the prompt is featured"`
 }
 
 func (t *Tools) PromptGet(ctx context.Context, req *mcp.CallToolRequest, input PromptGetInput) (*mcp.CallToolResult, any, error) {
@@ -44,6 +45,7 @@ func (t *Tools) PromptGet(ctx context.Context, req *mcp.CallToolRequest, input P
 		Title:        prompt.Title,
 		Description:  prompt.Description,
 		Organization: prompt.Organization,
+		Type:         prompt.Type,
 		Category:     prompt.Category,
 		Prompt:       prompt.Prompt,
 		Featured:     prompt.Featured,

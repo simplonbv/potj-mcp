@@ -2,21 +2,24 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"promptsonthejob.nl/mcp/internal/auth"
 	"promptsonthejob.nl/mcp/internal/model"
 )
 
 type PromptSearchInput struct {
-	Query     string   `json:"query" jsonschema:"what to find prompts for, preferably in Dutch: a short description of the task, or words from the prompt such as a name or acronym. Leave empty to list all prompts"`
-	Category  string   `json:"category,omitempty" jsonschema:"category to search in, as returned by category_list. Not supported yet: it does not filter the results"`
-	Tags      []string `json:"tags,omitempty" jsonschema:"tags to search for, as returned by tag_list. Not supported yet: they do not filter the results"`
-	Featured  bool     `json:"featured,omitempty" jsonschema:"only include featured prompts"`
-	Offset    *int     `json:"offset,omitempty" jsonschema:"offset when batching results"`
-	BatchSize *int     `json:"batch_size,omitempty" jsonschema:"maximum number of results to return (default 50, at most 500)"`
+	Query     string           `json:"query" jsonschema:"what to find prompts for, preferably in Dutch: a short description of the task, or words from the prompt such as a name or acronym. Leave empty to list all prompts"`
+	Type      model.PromptType `json:"type,omitempty" jsonschema:"type of prompts to search for: user prompts (default) or system prompts. Not supported yet: it does not filter the results"`
+	Category  string           `json:"category,omitempty" jsonschema:"category to search in, as returned by category_list. Not supported yet: it does not filter the results"`
+	Tags      []string         `json:"tags,omitempty" jsonschema:"tags to search for, as returned by tag_list. Not supported yet: they do not filter the results"`
+	Featured  bool             `json:"featured,omitempty" jsonschema:"only include featured prompts"`
+	Offset    *int             `json:"offset,omitempty" jsonschema:"offset when batching results"`
+	BatchSize *int             `json:"batch_size,omitempty" jsonschema:"maximum number of results to return (default 50, at most 500)"`
 }
 
 type Prompt struct {
@@ -40,7 +43,7 @@ func (t *Tools) PromptSearch(ctx context.Context, req *mcp.CallToolRequest, inpu
 		return nil, nil, err
 	}
 
-	var criteria []model.PromptFilter
+	criteria := []model.PromptFilter{model.WithType(input.Type)}
 	if input.Category != "" {
 		criteria = append(criteria, model.WithCategory(input.Category))
 	}
@@ -88,8 +91,23 @@ func (t *Tools) PromptSearch(ctx context.Context, req *mcp.CallToolRequest, inpu
 	return nil, output, nil
 }
 
+// promptSearchSchema is the schema of PromptSearchInput with the valid types and
+// the default type, which struct tags can not express. The SDK applies both
+// before it calls the handler.
+func promptSearchSchema() *jsonschema.Schema {
+	schema, err := jsonschema.For[PromptSearchInput](nil)
+	if err != nil {
+		panic(err)
+	}
+	promptType := schema.Properties["type"]
+	promptType.Enum = []any{model.PromptTypeUser, model.PromptTypeSystem}
+	promptType.Default = json.RawMessage(`"` + model.PromptTypeUser + `"`)
+	return schema
+}
+
 var PromptSearchTool = &mcp.Tool{
 	Name:        "prompt_search",
 	Title:       "Search for prompts",
 	Description: "Search for prompts that help to accomplish a common task. Finds prompts that contain the words of the query or have a similar meaning, most relevant first.",
+	InputSchema: promptSearchSchema(),
 }

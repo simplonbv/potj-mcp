@@ -181,6 +181,8 @@ func TestHTTPToolScopes(t *testing.T) {
 			for _, call := range []map[string]any{
 				{"name": "prompt_search", "arguments": map[string]any{"query": "", "featured": false, "offset": 0, "batch_size": 10}},
 				{"name": "prompt_search", "arguments": map[string]any{"query": "", "category": "reply", "tags": []string{"brief"}}},
+				{"name": "prompt_search", "arguments": map[string]any{"query": "", "type": "user"}},
+				{"name": "prompt_search", "arguments": map[string]any{"query": "", "type": "system"}},
 				{"name": "prompt_get", "arguments": map[string]any{"id": 1}},
 				{"name": "category_list"},
 				{"name": "tag_list"},
@@ -197,6 +199,18 @@ func TestHTTPToolScopes(t *testing.T) {
 				require.NotContains(t, response.Body.String(), `"isError":true`)
 			}
 		})
+	}
+}
+
+func TestPromptSearchType(t *testing.T) {
+	h := newTestHTTP(t)
+	reader := h.token(t, auth.ScopePromptRead, "leiden")
+	response := h.post(t, modernVersion, reader, "tools/list", nil)
+	require.Contains(t, response.Body.String(), `"default":"user","enum":["user","system"]`)
+	for _, invalid := range []any{"", "other", "User", nil} {
+		response = h.post(t, modernVersion, reader, "tools/call",
+			map[string]any{"name": "prompt_search", "arguments": map[string]any{"query": "", "type": invalid}})
+		require.Contains(t, response.Body.String(), `"isError":true`, "type %v", invalid)
 	}
 }
 

@@ -39,6 +39,14 @@ const (
 	maxBatchSize  = 500
 )
 
+// PromptType tells how a prompt is used.
+type PromptType string
+
+const (
+	PromptTypeUser   PromptType = "user"
+	PromptTypeSystem PromptType = "system"
+)
+
 type PromptEntry struct {
 	ID          int    `json:"id"`
 	Title       string `json:"title"`
@@ -50,19 +58,22 @@ type Prompt struct {
 	// Organization is the slug of the hub a prompt is shared in, or empty for
 	// a prompt shared with every organization.
 	Organization string `json:"organization"`
-	Category     string `json:"category"`
-	Prompt       string `json:"prompt_text"`
-	Featured     bool   `json:"featured"`
+	// TODO: this is always PromptTypeUser until the database has a type.
+	Type     PromptType `json:"type"`
+	Category string     `json:"category"`
+	Prompt   string     `json:"prompt_text"`
+	Featured bool       `json:"featured"`
 }
 
 type promptQueryFilter struct {
-	query     string
-	embedding []float32
-	category  string
-	tags      []string
-	featured  bool
-	limit     int
-	offset    int
+	query      string
+	embedding  []float32
+	promptType PromptType
+	category   string
+	tags       []string
+	featured   bool
+	limit      int
+	offset     int
 }
 
 type PromptFilter func(*promptQueryFilter)
@@ -82,6 +93,15 @@ func WithOffset(v int) PromptFilter {
 		if v > 0 {
 			f.offset = v
 		}
+	}
+}
+
+// WithType only returns prompts of the given type.
+//
+// TODO: SearchPrompts ignores this until the database has a type.
+func WithType(v PromptType) PromptFilter {
+	return func(f *promptQueryFilter) {
+		f.promptType = v
 	}
 }
 
@@ -289,7 +309,7 @@ func (r PostgresPromptRepository) GetPromptByID(ctx context.Context, organizatio
 		return nil, err
 	}
 
-	prompt := &Prompt{}
+	prompt := &Prompt{Type: PromptTypeUser}
 	var inHub bool
 	err = r.conn.QueryRow(ctx, visiblePrompts(table)+`
 SELECT id, title, description, category, body, featured, in_hub
