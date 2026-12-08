@@ -120,6 +120,10 @@ With stdio no metrics are collected.
 - `db.client.operation.duration`: latency per query. Give every query a name
   with `withQueryName` (`internal/model/metrics.go`); a query without one is
   not measured.
+- `mcp.server.operation.duration`: latency and outcome per tool call.
+- `potj.mcp.requests`: requests per organization, method and tool. Only this
+  counter has the organization; on a histogram it would give too many series.
+- Add a new tool to `tools.Exists`, or it is measured as `_OTHER`.
 - Check metrics in tests with `internal/metrics/metricstest`.
 - The Go runtime metrics have OpenTelemetry names, such as
   `go_goroutine_count`.
