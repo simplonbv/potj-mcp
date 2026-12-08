@@ -1,8 +1,8 @@
 //go:build integration
 
 // Integration test against a real PostgreSQL. It creates (and drops) the
-// schemas org_test, org_other, org_nogrant and the table public.prompts_prompt,
-// so only run it against a disposable database. It needs pgvector:
+// schemas org_test, org_other, org_nogrant and the tables prompts_prompt,
+// prompts_setting and prompts_tag in public, so only run it against a disposable database. It needs pgvector:
 //
 //	docker run --rm -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:5432:5432 \
 //	    docker.io/pgvector/pgvector:0.8.7-pg19-trixie
@@ -10,7 +10,7 @@
 //	POTJ_TEST_DSN=postgresql://postgres:postgres@localhost:5432/postgres \
 //	    go test -tags integration ./internal/model/
 //
-// The tables are a minimal copy of kik-prompts' prompts.Prompt model.
+// The tables are a minimal copy of kik-prompts' models.
 package model_test
 
 import (
@@ -63,11 +63,13 @@ func integrationPool(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
 	setup := []string{
 		`CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public`,
 		`DROP SCHEMA IF EXISTS org_test, org_other, org_nogrant CASCADE`,
-		`DROP TABLE IF EXISTS public.prompts_prompt`,
+		`DROP TABLE IF EXISTS public.prompts_prompt, public.prompts_setting, public.prompts_tag`,
 		`DROP SEQUENCE IF EXISTS public.prompts_prompt_id_seq`,
 		`DO $$ BEGIN CREATE ROLE potj_mcp_test LOGIN PASSWORD 'test'; EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
 		`CREATE SEQUENCE public.prompts_prompt_id_seq`,
 		`CREATE TABLE public.prompts_prompt ` + integrationTable,
+		`CREATE TABLE public.prompts_setting (hub varchar(100) NOT NULL UNIQUE, tips jsonb NOT NULL)`,
+		`CREATE TABLE public.prompts_tag (key varchar(80) NOT NULL UNIQUE, names jsonb NOT NULL)`,
 		`CREATE SCHEMA org_test`,
 		`CREATE TABLE org_test.prompts_prompt ` + integrationTable,
 		`CREATE SCHEMA org_other`,
@@ -75,7 +77,8 @@ func integrationPool(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
 		`CREATE SCHEMA org_nogrant`,
 		`CREATE TABLE org_nogrant.prompts_prompt ` + integrationTable,
 		`GRANT USAGE ON SCHEMA public, org_test, org_other TO potj_mcp_test`,
-		`GRANT SELECT ON public.prompts_prompt, org_test.prompts_prompt, org_other.prompts_prompt TO potj_mcp_test`,
+		`GRANT SELECT ON public.prompts_prompt, public.prompts_setting, public.prompts_tag,
+			org_test.prompts_prompt, org_other.prompts_prompt TO potj_mcp_test`,
 	}
 	for _, sql := range setup {
 		_, err := admin.Exec(ctx, sql)
@@ -89,13 +92,13 @@ func integrationPool(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
 			id, title, status, reach, featured, tags, age)
 		require.NoError(t, err)
 	}
-	insert("org_test", 1, "Hub cake", "published", "hub", false, `["Food"]`, 1)
+	insert("org_test", 1, "Hub cake", "published", "hub", false, `["food"]`, 1)
 	insert("org_test", 2, "Hub featured", "published", "hub", true, `[]`, 5)
-	insert("public", 3, "Central cake 100%", "published", "all", false, `["food","Baking"]`, 2)
-	insert("public", 4, "Central draft cake", "draft", "hub", false, `[]`, 1)
+	insert("public", 3, "Central cake 100%", "published", "all", false, `["food","baking"]`, 2)
+	insert("public", 4, "Central draft cake", "draft", "hub", false, `["secret"]`, 1)
 	insert("public", 5, "Central archived cake", "archived", "all", false, `[]`, 1)
 	insert("public", 6, "Misplaced hub cake", "published", "hub", false, `[]`, 1)
-	insert("org_other", 7, "Other hub cake", "published", "hub", false, `[]`, 1)
+	insert("org_other", 7, "Other hub cake", "published", "hub", false, `["elsewhere"]`, 1)
 	insert("org_nogrant", 8, "No grant cake", "published", "hub", false, `[]`, 1)
 
 	cfg, err := pgxpool.ParseConfig(dsn)
@@ -162,6 +165,7 @@ func TestIntegration(t *testing.T) {
 		Organization: "test",
 		Type:         model.PromptTypeUser,
 		Category:     "recipe",
+		Tags:         []string{"food"},
 		Prompt:       "body of Hub cake",
 	}, prompt)
 	prompt, err = repository.GetPromptByID(ctx, "test", 3)
@@ -174,6 +178,65 @@ func TestIntegration(t *testing.T) {
 	_, err = repository.GetPromptByID(ctx, "unknown", 1)
 	var dbErr *model.DatabaseError
 	assert.ErrorAs(t, err, &dbErr)
+}
+
+func TestIntegrationCategoriesAndTags(t *testing.T) {
+	ctx := context.Background()
+	pool, admin := integrationPool(t)
+	repository := model.NewPostgresPromptRepository(pool)
+	exec := func(sql string) {
+		t.Helper()
+		_, err := admin.Exec(ctx, sql)
+		require.NoError(t, err)
+	}
+
+	for _, setup := range []string{
+		`INSERT INTO public.prompts_setting VALUES ('test', '{"categories": [{"key": "wrong", "names": {}}]}')`,
+		`INSERT INTO public.prompts_setting VALUES ('', '{"order": []}')`,
+	} {
+		exec(setup)
+		categories, err := repository.ListCategories(ctx, "test")
+		require.NoError(t, err)
+		assert.Empty(t, categories)
+	}
+	exec(`UPDATE public.prompts_setting SET tips = '{"categories": [
+		{"key": "recipe", "names": {"nl": "Recepten", "en": "Recipes"}}, {"key": "other", "names": {}}]}' WHERE hub = ''`)
+	categories, err := repository.ListCategories(ctx, "test")
+	require.NoError(t, err)
+	assert.Equal(t, []model.Category{{ID: "recipe", Title: "Recepten"}, {ID: "other", Title: "other"}}, categories)
+
+	// No tags of drafts or other hubs.
+	exec(`INSERT INTO public.prompts_tag VALUES ('food', '{"nl": "Eten", "en": "Food"}'), ('baking', '{"en": "Baking!"}'),
+		('secret', '{"nl": "Geheim"}'), ('elsewhere', '{"nl": "Elders"}'), ('unused', '{"nl": "Ongebruikt"}')`)
+	tags, err := repository.ListTags(ctx, "test")
+	require.NoError(t, err)
+	assert.Equal(t, []model.Tag{{ID: "baking", Title: "Baking"}, {ID: "food", Title: "Eten"}}, tags)
+	// A tag missing from prompts_tag is still listed.
+	exec(`DELETE FROM public.prompts_tag WHERE key = 'elsewhere'`)
+	tags, err = repository.ListTags(ctx, "other")
+	require.NoError(t, err)
+	assert.Equal(t, []model.Tag{{ID: "baking", Title: "Baking"}, {ID: "elsewhere", Title: "Elsewhere"}, {ID: "food", Title: "Eten"}}, tags)
+
+	exec(`UPDATE org_test.prompts_prompt SET category = 'other' WHERE id = 1`)
+	for _, tc := range []struct {
+		query   string
+		filters []model.PromptFilter
+		want    []int
+	}{
+		{"", []model.PromptFilter{model.WithCategory("recipe")}, []int{2, 3}},
+		{"cake", []model.PromptFilter{model.WithCategory("recipe")}, []int{3}},
+		{"", []model.PromptFilter{model.WithCategory("unknown")}, []int{}},
+		{"", []model.PromptFilter{model.WithTags("food")}, []int{1, 3}},
+		{"", []model.PromptFilter{model.WithTags("food", "baking")}, []int{3}},
+		{"cake", []model.PromptFilter{model.WithTags("baking", "food")}, []int{3}},
+		{"", []model.PromptFilter{model.WithTags("food", "unknown")}, []int{}},
+		{"cake", []model.PromptFilter{model.WithCategory("other"), model.WithTags("food")}, []int{1}},
+		{"", []model.PromptFilter{model.WithTags("secret")}, []int{}},
+	} {
+		prompts, _, _, err := repository.SearchPrompts(ctx, "test", tc.query, tc.filters...)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, ids(prompts), "%+v", tc)
+	}
 }
 
 func TestIntegrationRelevance(t *testing.T) {

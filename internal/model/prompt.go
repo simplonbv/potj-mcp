@@ -33,6 +33,15 @@ import (
 // organization. The access level (public / restricted / sensitive) is advice
 // to the prompt's user, not a secrecy level; the gallery shows those prompts
 // to every member, so this server does as well.
+//
+// The category and tags of a prompt are keys. Their names are in the central
+// schema, shared by all hubs:
+//
+//   - public.prompts_setting, in the row with an empty hub: tips->'categories'
+//     is a list of {"key": ..., "names": {language: name}}. Until an
+//     administrator saves the categories there is no list.
+//   - public.prompts_tag: the key and names of every tag, including tags that
+//     are only used in drafts or other hubs.
 const (
 	promptTable   = "prompts_prompt"
 	centralSchema = "public"
@@ -59,10 +68,13 @@ type Prompt struct {
 	// a prompt shared with every organization.
 	Organization string `json:"organization"`
 	// TODO: this is always PromptTypeUser until the database has a type.
-	Type     PromptType `json:"type"`
-	Category string     `json:"category"`
-	Prompt   string     `json:"prompt_text"`
-	Featured bool       `json:"featured"`
+	Type PromptType `json:"type"`
+	// Category is the id of a Category.
+	Category string `json:"category"`
+	// Tags are the ids of Tags.
+	Tags     []string `json:"tags"`
+	Prompt   string   `json:"prompt_text"`
+	Featured bool     `json:"featured"`
 }
 
 type promptQueryFilter struct {
@@ -105,18 +117,14 @@ func WithType(v PromptType) PromptFilter {
 	}
 }
 
-// WithCategory only returns prompts in the given category.
-//
-// TODO: SearchPrompts ignores this for now.
+// WithCategory only returns prompts in the category with the given id.
 func WithCategory(v string) PromptFilter {
 	return func(f *promptQueryFilter) {
 		f.category = v
 	}
 }
 
-// WithTags only returns prompts with the given tags.
-//
-// TODO: SearchPrompts ignores this for now.
+// WithTags only returns prompts that have all tags with the given ids.
 func WithTags(v ...string) PromptFilter {
 	return func(f *promptQueryFilter) {
 		f.tags = v
@@ -152,10 +160,12 @@ type PromptRepository interface {
 	// GetPromptByID returns a prompt visible to the given organization, or
 	// ErrNotFound.
 	GetPromptByID(ctx context.Context, organization string, id int) (*Prompt, error)
-	// ListCategories returns all categories for the given organization.
-	ListCategories(ctx context.Context, organization string) ([]string, error)
-	// ListTags returns all tags for the given organization.
-	ListTags(ctx context.Context, organization string) ([]string, error)
+	// ListCategories returns all categories, in the order set by the
+	// administrators. They are the same for every organization.
+	ListCategories(ctx context.Context, organization string) ([]Category, error)
+	// ListTags returns the tags of the prompts visible to the given
+	// organization, sorted by title.
+	ListTags(ctx context.Context, organization string) ([]Tag, error)
 }
 
 type PostgresPromptRepository struct {
@@ -243,7 +253,7 @@ func relevantPrompts(flt promptQueryFilter, params *sqlParams) (string, error) {
 	}
 
 	return fmt.Sprintf(`, scored AS (
-	SELECT id, title, description, featured, created_at,
+	SELECT id, title, description, category, tags, featured, created_at,
 		CASE WHEN %s THEN 2 WHEN %s THEN 1 ELSE 0 END AS text_match,
 		%s AS distance
 	FROM visible
@@ -277,8 +287,22 @@ func (r PostgresPromptRepository) SearchPrompts(ctx context.Context, organizatio
 		from, order = "found", "text_match DESC, distance ASC NULLS LAST, created_at DESC, id DESC"
 	}
 	sql += "\nSELECT id, title, description FROM " + from
+	var where []string
 	if flt.featured {
-		sql += "\nWHERE featured"
+		where = append(where, "featured")
+	}
+	if flt.category != "" {
+		where = append(where, "category = "+params.add(flt.category))
+	}
+	if len(flt.tags) > 0 {
+		tags, err := json.Marshal(flt.tags)
+		if err != nil {
+			return nil, 0, false, fmt.Errorf("invalid tags: %w", err)
+		}
+		where = append(where, fmt.Sprintf("tags @> %s::jsonb", params.add(string(tags))))
+	}
+	if len(where) > 0 {
+		sql += "\nWHERE " + strings.Join(where, " AND ")
 	}
 	// One more row than asked for tells whether there is another batch.
 	sql += fmt.Sprintf("\nORDER BY %s\nLIMIT %s OFFSET %s",
@@ -312,11 +336,11 @@ func (r PostgresPromptRepository) GetPromptByID(ctx context.Context, organizatio
 	prompt := &Prompt{Type: PromptTypeUser}
 	var inHub bool
 	err = r.conn.QueryRow(withQueryName(ctx, "get_prompt"), visiblePrompts(table)+`
-SELECT id, title, description, category, body, featured, in_hub
+SELECT id, title, description, category, tags, body, featured, in_hub
 FROM visible
 WHERE id = $1`, id).Scan(
 		&prompt.ID, &prompt.Title, &prompt.Description, &prompt.Category,
-		&prompt.Prompt, &prompt.Featured, &inHub)
+		&prompt.Tags, &prompt.Prompt, &prompt.Featured, &inHub)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
@@ -326,14 +350,4 @@ WHERE id = $1`, id).Scan(
 		prompt.Organization = organization
 	}
 	return prompt, nil
-}
-
-// TODO: return the real categories instead of these dummy values.
-func (r PostgresPromptRepository) ListCategories(context.Context, string) ([]string, error) {
-	return []string{"system", "summarise", "analyse", "ideas", "residents", "reply", "other"}, nil
-}
-
-// TODO: return the real tags instead of these dummy values.
-func (r PostgresPromptRepository) ListTags(context.Context, string) ([]string, error) {
-	return []string{"bezwaar", "brief", "klacht", "notulen", "wmo"}, nil
 }

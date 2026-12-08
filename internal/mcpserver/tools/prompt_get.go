@@ -19,7 +19,8 @@ type PromptGetOutput struct {
 	Description  string           `json:"description" jsonschema:"what the prompt is for"`
 	Organization string           `json:"organization" jsonschema:"organization the prompt is shared in; empty when shared with every organization"`
 	Type         model.PromptType `json:"type" jsonschema:"user for a user prompt, system for a system prompt. Not supported yet: always user"`
-	Category     string           `json:"category" jsonschema:"category of the prompt"`
+	Category     string           `json:"category" jsonschema:"id of the category of the prompt, as returned by category_list"`
+	Tags         []string         `json:"tags" jsonschema:"ids of the tags of the prompt, as returned by tag_list"`
 	Prompt       string           `json:"prompt_text" jsonschema:"the prompt text itself"`
 	Featured     bool             `json:"featured" jsonschema:"whether the prompt is featured"`
 }
@@ -47,8 +48,10 @@ func (t *Tools) PromptGet(ctx context.Context, req *mcp.CallToolRequest, input P
 		Organization: prompt.Organization,
 		Type:         prompt.Type,
 		Category:     prompt.Category,
-		Prompt:       prompt.Prompt,
-		Featured:     prompt.Featured,
+		// An empty list, not null, if there are none.
+		Tags:     append([]string{}, prompt.Tags...),
+		Prompt:   prompt.Prompt,
+		Featured: prompt.Featured,
 	}
 	return nil, output, nil
 }

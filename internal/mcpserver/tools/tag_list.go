@@ -10,8 +10,13 @@ import (
 
 type TagListInput struct{}
 
+type Tag struct {
+	ID    string `json:"id" jsonschema:"id of the tag, to use in prompt_search"`
+	Title string `json:"title" jsonschema:"Dutch name of the tag"`
+}
+
 type TagListOutput struct {
-	Tags []string `json:"tags" jsonschema:"all tags"`
+	Tags []Tag `json:"tags" jsonschema:"all tags"`
 }
 
 func (t *Tools) TagList(ctx context.Context, req *mcp.CallToolRequest, _ TagListInput) (*mcp.CallToolResult, any, error) {
@@ -29,11 +34,15 @@ func (t *Tools) TagList(ctx context.Context, req *mcp.CallToolRequest, _ TagList
 		return nil, nil, errors.New("can not list tags")
 	}
 	// An empty list, not null, if there are none.
-	return nil, TagListOutput{Tags: append([]string{}, tags...)}, nil
+	output := TagListOutput{Tags: make([]Tag, 0, len(tags))}
+	for _, tag := range tags {
+		output.Tags = append(output.Tags, Tag(tag))
+	}
+	return nil, output, nil
 }
 
 var TagListTool = &mcp.Tool{
 	Name:        "tag_list",
 	Title:       "List all tags",
-	Description: "List all tags of prompts. Returns example values for now.",
+	Description: "List all tags of prompts.",
 }

@@ -15,8 +15,8 @@ import (
 type PromptSearchInput struct {
 	Query     string           `json:"query" jsonschema:"what to find prompts for, preferably in Dutch: a short description of the task, or words from the prompt such as a name or acronym. Leave empty to list all prompts"`
 	Type      model.PromptType `json:"type,omitempty" jsonschema:"type of prompts to search for: user prompts (default) or system prompts. Not supported yet: it does not filter the results"`
-	Category  string           `json:"category,omitempty" jsonschema:"category to search in, as returned by category_list. Not supported yet: it does not filter the results"`
-	Tags      []string         `json:"tags,omitempty" jsonschema:"tags to search for, as returned by tag_list. Not supported yet: they do not filter the results"`
+	Category  string           `json:"category,omitempty" jsonschema:"id of the category to search in, as returned by category_list"`
+	Tags      []string         `json:"tags,omitempty" jsonschema:"ids of tags, as returned by tag_list. Only finds prompts that have all of them"`
 	Featured  bool             `json:"featured,omitempty" jsonschema:"only include featured prompts"`
 	Offset    *int             `json:"offset,omitempty" jsonschema:"offset when batching results"`
 	BatchSize *int             `json:"batch_size,omitempty" jsonschema:"maximum number of results to return (default 50, at most 500)"`
