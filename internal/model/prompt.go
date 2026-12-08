@@ -284,7 +284,7 @@ func (r PostgresPromptRepository) SearchPrompts(ctx context.Context, organizatio
 	sql += fmt.Sprintf("\nORDER BY %s\nLIMIT %s OFFSET %s",
 		order, params.add(flt.limit+1), params.add(flt.offset))
 
-	rows, err := r.conn.Query(ctx, sql, params...)
+	rows, err := r.conn.Query(withQueryName(ctx, "search_prompts"), sql, params...)
 	if err != nil {
 		return nil, 0, false, &DatabaseError{err}
 	}
@@ -311,7 +311,7 @@ func (r PostgresPromptRepository) GetPromptByID(ctx context.Context, organizatio
 
 	prompt := &Prompt{Type: PromptTypeUser}
 	var inHub bool
-	err = r.conn.QueryRow(ctx, visiblePrompts(table)+`
+	err = r.conn.QueryRow(withQueryName(ctx, "get_prompt"), visiblePrompts(table)+`
 SELECT id, title, description, category, body, featured, in_hub
 FROM visible
 WHERE id = $1`, id).Scan(

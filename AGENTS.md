@@ -117,6 +117,10 @@ With stdio no metrics are collected.
 - Follow the OpenTelemetry semantic conventions for names and attributes.
 - An attribute needs a small, fixed set of values. Never use a query, SQL, a
   prompt id or anything else a client chooses.
+- `db.client.operation.duration`: latency per query. Give every query a name
+  with `withQueryName` (`internal/model/metrics.go`); a query without one is
+  not measured.
+- Check metrics in tests with `internal/metrics/metricstest`.
 - The Go runtime metrics have OpenTelemetry names, such as
   `go_goroutine_count`.
 
