@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"log/slog"
+	"net/http"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"promptsonthejob.nl/mcp/internal/embeddings"
@@ -12,9 +13,24 @@ import (
 // NewMCPServer creates the server with all its tools. Without an embedder (nil)
 // a search only looks at the words of a query.
 func NewMCPServer(logger *slog.Logger, promptRepository model.PromptRepository, embedder embeddings.Embedder) *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{Name: "promptsonthejob_mcp", Version: "v1.0.0"}, nil)
+	server := mcp.NewServer(&mcp.Implementation{Name: "promptsonthejob_mcp", Version: "v1.0.0"}, &mcp.ServerOptions{
+		// The tools never change. Without listChanged clients do not keep a
+		// subscriptions/listen stream open, which would delay a shutdown.
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+	})
 	tools := tools.NewTools(logger, promptRepository, embedder)
 	tools.Register(server)
 	return server
+}
 
+// NewHTTPHandler serves the Streamable HTTP transport. It is stateless: the SDK
+// only accepts protocol version 2026-07-28 that way. Older versions work too,
+// but the server can not send requests to their clients.
+func NewHTTPHandler(server *mcp.Server) http.Handler {
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+		return server
+	}, &mcp.StreamableHTTPOptions{
+		Stateless:                    true,
+		PropagateRequestCancellation: true,
+	})
 }
