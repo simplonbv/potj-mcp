@@ -218,10 +218,7 @@ func runHTTP(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
 	mux.Handle("GET /readyz", health.Readiness(logger, pool))
 	mux.Handle(wellKnownProtectedResourcePath, sdkauth.ProtectedResourceMetadataHandler(metadata))
 
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		return server
-	}, nil)
-	mux.Handle("/mcp", validator.Protect(wellKnownProtectedResourceUrl, mcpHandler))
+	mux.Handle("/mcp", validator.Protect(wellKnownProtectedResourceUrl, mcpserver.NewHTTPHandler(server)))
 
 	port := cmd.Uint32("port")
 	httpServer := &http.Server{

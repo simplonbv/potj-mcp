@@ -1,10 +1,12 @@
 package mcpserver_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,10 +33,20 @@ func (promptRepository) GetPromptByID(_ context.Context, organization string, id
 	return &model.Prompt{PromptEntry: model.PromptEntry{ID: id}, Organization: organization}, nil
 }
 
-func TestHTTPToolScopes(t *testing.T) {
-	server := mcpserver.NewMCPServer(slog.Default(), promptRepository{}, nil)
-	stream := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
-		&mcp.StreamableHTTPOptions{JSONResponse: true})
+const (
+	legacyVersion = "2025-11-25"
+	modernVersion = "2026-07-28"
+)
+
+// testHTTP is the HTTP handler as used in production, including the token check.
+type testHTTP struct {
+	handler    http.Handler
+	issuer     string
+	signingKey jwk.Key
+}
+
+func newTestHTTP(t *testing.T) *testHTTP {
+	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	signingKey, err := jwk.FromRaw(priv)
@@ -52,86 +64,174 @@ func TestHTTPToolScopes(t *testing.T) {
 		_, _ = w.Write(jwks)
 	}))
 	t.Cleanup(issuer.Close)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	validator, err := auth.NewValidator(ctx, issuer.URL, issuer.URL, "gallery")
 	require.NoError(t, err)
-	handler := validator.Protect("https://example.com/.well-known/oauth-protected-resource", stream)
+	server := mcpserver.NewMCPServer(slog.Default(), promptRepository{}, nil)
+	return &testHTTP{
+		handler: validator.Protect("https://example.com/.well-known/oauth-protected-resource",
+			mcpserver.NewHTTPHandler(server)),
+		issuer:     issuer.URL,
+		signingKey: signingKey,
+	}
+}
 
-	tokenFor := func(scope, organization any) string {
-		t.Helper()
-		builder := jwt.NewBuilder().Issuer(issuer.URL).Audience([]string{"gallery"}).
-			Subject("user").Expiration(time.Now().Add(time.Minute)).Claim("scope", scope)
-		if organization != nil {
-			builder = builder.Claim(auth.OrganizationClaim, organization)
+func (h *testHTTP) token(t *testing.T, scope, organization any) string {
+	t.Helper()
+	builder := jwt.NewBuilder().Issuer(h.issuer).Audience([]string{"gallery"}).
+		Subject("user").Expiration(time.Now().Add(time.Minute)).Claim("scope", scope)
+	if organization != nil {
+		builder = builder.Claim(auth.OrganizationClaim, organization)
+	}
+	claims, err := builder.Build()
+	require.NoError(t, err)
+	signed, err := jwt.Sign(claims, jwt.WithKey(jwa.EdDSA, h.signingKey))
+	require.NoError(t, err)
+	return string(signed)
+}
+
+// post sends a request the way a client with the given protocol version does.
+func (h *testHTTP) post(t *testing.T, version, token, method string, params map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
+	params = maps.Clone(params)
+	if params == nil {
+		params = map[string]any{}
+	}
+	message := map[string]any{"jsonrpc": "2.0", "method": method, "params": params}
+	if !strings.HasPrefix(method, "notifications/") {
+		message["id"] = 1
+	}
+	if version == modernVersion {
+		params["_meta"] = map[string]any{
+			"io.modelcontextprotocol/protocolVersion":    version,
+			"io.modelcontextprotocol/clientInfo":         map[string]any{"name": "test", "version": "1"},
+			"io.modelcontextprotocol/clientCapabilities": map[string]any{},
 		}
-		claims, err := builder.Build()
-		require.NoError(t, err)
-		signed, err := jwt.Sign(claims, jwt.WithKey(jwa.EdDSA, signingKey))
-		require.NoError(t, err)
-		return string(signed)
 	}
-	token := func(scope any) string {
-		t.Helper()
-		return tokenFor(scope, "leiden")
-	}
-	reader, noScope := token(auth.ScopePromptRead), token("")
-	malformedScope := token([]string{"unrelated", auth.ScopePromptRead, "another"})
-
-	var sessionID string
-	post := func(token, body string) *httptest.ResponseRecorder {
-		request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
-		request.Header.Set("Content-Type", "application/json")
-		request.Header.Set("Accept", "application/json, text/event-stream")
-		request.Header.Set("Mcp-Protocol-Version", "2025-11-25")
-		if sessionID != "" {
-			request.Header.Set("Mcp-Session-Id", sessionID)
+	body, err := json.Marshal(message)
+	require.NoError(t, err)
+	// The timeout ends a response that stays open.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", bytes.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json, text/event-stream")
+	request.Header.Set("Mcp-Protocol-Version", version)
+	if version == modernVersion {
+		request.Header.Set("Mcp-Method", method)
+		if name, ok := params["name"].(string); ok {
+			request.Header.Set("Mcp-Name", name)
 		}
-		if token != "" {
-			request.Header.Set("Authorization", "Bearer "+token)
-		}
-		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, request)
-		return response
 	}
-
-	const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
-	require.Equal(t, http.StatusUnauthorized, post("", initialize).Code)
-	require.Equal(t, http.StatusUnauthorized, post("invalid", initialize).Code)
-	for _, organization := range []any{nil, "", []string{"leiden"}, map[string]any{"leiden": map[string]any{}}, "Leiden", "org; drop table"} {
-		require.Equal(t, http.StatusForbidden, post(tokenFor(auth.ScopePromptRead, organization), initialize).Code,
-			"organization %v", organization)
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
 	}
-	response := post(reader, initialize)
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	sessionID = response.Header().Get("Mcp-Session-Id")
-	require.NotEmpty(t, sessionID)
-	defer func() {
-		request := httptest.NewRequest(http.MethodDelete, "/mcp", nil)
-		request.Header.Set("Mcp-Session-Id", sessionID)
-		request.Header.Set("Authorization", "Bearer "+reader)
-		handler.ServeHTTP(httptest.NewRecorder(), request)
-	}()
-	require.Equal(t, http.StatusAccepted, post(reader, `{"jsonrpc":"2.0","method":"notifications/initialized"}`).Code)
-	response = post(noScope, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	require.Contains(t, response.Body.String(), `"name":"prompt_get"`)
+	response := httptest.NewRecorder()
+	h.handler.ServeHTTP(response, request)
+	require.NoError(t, ctx.Err(), "%s did not finish", method)
+	require.Empty(t, response.Header().Get("Mcp-Session-Id"))
+	return response
+}
 
-	for _, call := range []string{
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"prompt_search","arguments":{"query":"","featured":false,"offset":0,"batch_size":10}}}`,
-		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"prompt_get","arguments":{"id":1}}}`,
+func TestHTTPToolScopes(t *testing.T) {
+	h := newTestHTTP(t)
+	reader, noScope := h.token(t, auth.ScopePromptRead, "leiden"), h.token(t, "", "leiden")
+	malformedScope := h.token(t, []string{"unrelated", auth.ScopePromptRead, "another"}, "leiden")
+
+	for _, tc := range []struct {
+		version     string
+		first       string
+		firstParams map[string]any
+	}{
+		{legacyVersion, "initialize", map[string]any{
+			"protocolVersion": legacyVersion,
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": "test", "version": "1"},
+		}},
+		{modernVersion, "server/discover", nil},
 	} {
-		for _, denied := range []string{noScope, malformedScope} {
-			response = post(denied, call)
+		t.Run(tc.version, func(t *testing.T) {
+			require.Equal(t, http.StatusUnauthorized, h.post(t, tc.version, "", tc.first, tc.firstParams).Code)
+			require.Equal(t, http.StatusUnauthorized, h.post(t, tc.version, "invalid", tc.first, tc.firstParams).Code)
+			for _, organization := range []any{nil, "", []string{"leiden"}, map[string]any{"leiden": map[string]any{}}, "Leiden", "org; drop table"} {
+				token := h.token(t, auth.ScopePromptRead, organization)
+				require.Equal(t, http.StatusForbidden, h.post(t, tc.version, token, tc.first, tc.firstParams).Code,
+					"organization %v", organization)
+			}
+			response := h.post(t, tc.version, reader, tc.first, tc.firstParams)
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-			require.Contains(t, response.Body.String(), `"isError":true`)
-			require.Contains(t, response.Body.String(), "insufficient scope: prompt:read required")
-		}
-		response = post(reader, call)
-		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-		require.Contains(t, response.Body.String(), `"structuredContent"`)
-		require.NotContains(t, response.Body.String(), `"isError":true`)
+			require.Contains(t, response.Body.String(), `"`+tc.version+`"`)
+			require.Contains(t, response.Body.String(), `"capabilities":{"tools":{}}`)
+			if tc.version == legacyVersion {
+				require.Equal(t, http.StatusAccepted, h.post(t, tc.version, reader, "notifications/initialized", nil).Code)
+			}
+			response = h.post(t, tc.version, noScope, "tools/list", nil)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			require.Contains(t, response.Body.String(), `"name":"prompt_get"`)
+
+			for _, call := range []map[string]any{
+				{"name": "prompt_search", "arguments": map[string]any{"query": "", "featured": false, "offset": 0, "batch_size": 10}},
+				{"name": "prompt_get", "arguments": map[string]any{"id": 1}},
+			} {
+				for _, denied := range []string{noScope, malformedScope} {
+					response = h.post(t, tc.version, denied, "tools/call", call)
+					require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+					require.Contains(t, response.Body.String(), `"isError":true`)
+					require.Contains(t, response.Body.String(), "insufficient scope: prompt:read required")
+				}
+				response = h.post(t, tc.version, reader, "tools/call", call)
+				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+				require.Contains(t, response.Body.String(), `"structuredContent"`)
+				require.NotContains(t, response.Body.String(), `"isError":true`)
+			}
+		})
 	}
+}
+
+// Clients must not be able to keep a stream open: that delays a shutdown.
+func TestHTTPNoOpenStreams(t *testing.T) {
+	h := newTestHTTP(t)
+	reader := h.token(t, auth.ScopePromptRead, "leiden")
+	response := h.post(t, modernVersion, reader, "subscriptions/listen",
+		map[string]any{"notifications": map[string]any{"toolsListChanged": true}})
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Contains(t, response.Body.String(), `"result"`)
+
+	request := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	request.Header.Set("Accept", "text/event-stream")
+	request.Header.Set("Authorization", "Bearer "+reader)
+	response = httptest.NewRecorder()
+	h.handler.ServeHTTP(response, request)
+	require.Equal(t, http.StatusMethodNotAllowed, response.Code)
+}
+
+type bearerTransport string
+
+func (token bearerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	request = request.Clone(request.Context())
+	request.Header.Set("Authorization", "Bearer "+string(token))
+	return http.DefaultTransport.RoundTrip(request)
+}
+
+func TestHTTPClient(t *testing.T) {
+	h := newTestHTTP(t)
+	httpServer := httptest.NewServer(h.handler)
+	t.Cleanup(httpServer.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   httpServer.URL,
+		HTTPClient: &http.Client{Transport: bearerTransport(h.token(t, auth.ScopePromptRead, "leiden"))},
+	}, nil)
+	require.NoError(t, err)
+	defer func() { _ = session.Close() }()
+	require.Equal(t, modernVersion, session.InitializeResult().ProtocolVersion)
+
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "prompt_get", Arguments: map[string]any{"id": 1}})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
 }
 
 func TestLocalToolScopes(t *testing.T) {

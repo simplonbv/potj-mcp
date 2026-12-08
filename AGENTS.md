@@ -36,7 +36,7 @@ newline).
   database and a valid organization. `runHTTP` creates the pool without
   requiring the database, serves `GET /healthz` (200, no DB) and `GET /readyz`
   (200 only when a DB ping succeeds, else 503), both unauthenticated, plus
-  `/mcp` (`mcp.NewStreamableHTTPHandler` behind `validator.Protect`) and
+  `/mcp` (`mcpserver.NewHTTPHandler` behind `validator.Protect`) and
   `/.well-known/oauth-protected-resource`, and shuts down gracefully on
   SIGTERM.
 - `Containerfile`: multi-stage, `CGO_ENABLED=0` build on a digest-pinned
@@ -57,6 +57,7 @@ newline).
 - `internal/health/`: `Liveness` and `Readiness` probe handlers.
 - `internal/mcpserver/`: `NewMCPServer` initializes the `go-sdk/mcp` server and
   registers tools via `tools.NewTools(logger, promptRepository).Register(...)`.
+  `NewHTTPHandler` serves it over Streamable HTTP.
 - `internal/mcpserver/tools/`: MCP tool structs and handlers (`prompt_search`,
   `prompt_get`). Input/output schemas are derived from `json` and `jsonschema`
   struct tags via `mcp.AddTool`; fields without `omitempty` are required.
@@ -119,7 +120,10 @@ first. The `#tag` and `n:author` searches of the gallery are not supported.
 - Formatting follows `.editorconfig`: tabs for `*.go`, 4 spaces elsewhere, LF.
 - Model tests live in `package model_test` using `pgxmock.NewPool()` and
   `testify/assert` + `testify/require`.
-- The Streamable HTTP handler keeps sessions in memory. With more than one
-  replica, clients need session affinity (or the handler must become
-  stateless).
+- The Streamable HTTP handler is stateless: the SDK requires that for protocol
+  version 2026-07-28. Replicas need no session affinity.
+- A tool that has to ask the client something must return `InputRequests`, not
+  call `ServerSession.Elicit`. Over HTTP this only works for clients with
+  protocol version 2026-07-28 or later; older ones need a fallback. Do not
+  trust the `RequestState` a client sends back.
 - Tokens carry no Kik-OS user id, so authors do not see their own drafts here.
