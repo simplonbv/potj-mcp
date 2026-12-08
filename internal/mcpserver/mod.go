@@ -20,6 +20,7 @@ func NewMCPServer(logger *slog.Logger, promptRepository model.PromptRepository, 
 	})
 	tools := tools.NewTools(logger, promptRepository, embedder)
 	tools.Register(server)
+	server.AddReceivingMiddleware(metricsMiddleware())
 	return server
 }
 

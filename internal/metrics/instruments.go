@@ -25,6 +25,16 @@ func NewDurationHistogram(name, description string, buckets ...float64) metric.F
 	return histogram
 }
 
+// NewCounter returns a counter. It uses the global meter provider, so call it
+// after that is set.
+func NewCounter(name, description string) metric.Int64Counter {
+	counter, err := otel.Meter(meterName).Int64Counter(name, metric.WithDescription(description))
+	if err != nil {
+		otel.Handle(err)
+	}
+	return counter
+}
+
 // ErrorType returns the value of the error.type attribute for err: "timeout",
 // "canceled" or, for all other errors, "_OTHER".
 func ErrorType(err error) string {
