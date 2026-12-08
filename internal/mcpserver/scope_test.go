@@ -33,6 +33,14 @@ func (promptRepository) GetPromptByID(_ context.Context, organization string, id
 	return &model.Prompt{PromptEntry: model.PromptEntry{ID: id}, Organization: organization}, nil
 }
 
+func (promptRepository) ListCategories(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
+func (promptRepository) ListTags(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
 const (
 	legacyVersion = "2025-11-25"
 	modernVersion = "2026-07-28"
@@ -172,7 +180,10 @@ func TestHTTPToolScopes(t *testing.T) {
 
 			for _, call := range []map[string]any{
 				{"name": "prompt_search", "arguments": map[string]any{"query": "", "featured": false, "offset": 0, "batch_size": 10}},
+				{"name": "prompt_search", "arguments": map[string]any{"query": "", "category": "reply", "tags": []string{"brief"}}},
 				{"name": "prompt_get", "arguments": map[string]any{"id": 1}},
+				{"name": "category_list"},
+				{"name": "tag_list"},
 			} {
 				for _, denied := range []string{noScope, malformedScope} {
 					response = h.post(t, tc.version, denied, "tools/call", call)

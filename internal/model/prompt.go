@@ -58,6 +58,8 @@ type Prompt struct {
 type promptQueryFilter struct {
 	query     string
 	embedding []float32
+	category  string
+	tags      []string
 	featured  bool
 	limit     int
 	offset    int
@@ -80,6 +82,24 @@ func WithOffset(v int) PromptFilter {
 		if v > 0 {
 			f.offset = v
 		}
+	}
+}
+
+// WithCategory only returns prompts in the given category.
+//
+// TODO: SearchPrompts ignores this for now.
+func WithCategory(v string) PromptFilter {
+	return func(f *promptQueryFilter) {
+		f.category = v
+	}
+}
+
+// WithTags only returns prompts with the given tags.
+//
+// TODO: SearchPrompts ignores this for now.
+func WithTags(v ...string) PromptFilter {
+	return func(f *promptQueryFilter) {
+		f.tags = v
 	}
 }
 
@@ -112,6 +132,10 @@ type PromptRepository interface {
 	// GetPromptByID returns a prompt visible to the given organization, or
 	// ErrNotFound.
 	GetPromptByID(ctx context.Context, organization string, id int) (*Prompt, error)
+	// ListCategories returns all categories for the given organization.
+	ListCategories(ctx context.Context, organization string) ([]string, error)
+	// ListTags returns all tags for the given organization.
+	ListTags(ctx context.Context, organization string) ([]string, error)
 }
 
 type PostgresPromptRepository struct {
@@ -282,4 +306,14 @@ WHERE id = $1`, id).Scan(
 		prompt.Organization = organization
 	}
 	return prompt, nil
+}
+
+// TODO: return the real categories instead of these dummy values.
+func (r PostgresPromptRepository) ListCategories(context.Context, string) ([]string, error) {
+	return []string{"system", "summarise", "analyse", "ideas", "residents", "reply", "other"}, nil
+}
+
+// TODO: return the real tags instead of these dummy values.
+func (r PostgresPromptRepository) ListTags(context.Context, string) ([]string, error) {
+	return []string{"bezwaar", "brief", "klacht", "notulen", "wmo"}, nil
 }

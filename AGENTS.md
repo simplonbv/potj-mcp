@@ -47,11 +47,11 @@ newline).
 - `internal/model/`: Data layer (`PromptRepository`,
   `PostgresPromptRepository`). Depends on a minimal `Connection` interface
   (`QueryRow`, `Query`) so repository methods can be unit-tested with
-  `pgxmock/v6`. Every method takes the organization slug. Search filtering
-  uses functional options (`PromptFilter`: `WithFeatured`, `WithLimit`,
-  `WithOffset`, `WithEmbedding`). Sentinel `ErrNotFound` and
-  wrapped `DatabaseError`. The comment at the top of `prompt.go` documents
-  the tables and the visibility rule.
+  `pgxmock/v6`. Every method takes the organization slug. Search filtering uses
+  functional options (`PromptFilter`: `WithCategory`, `WithTags`,
+  `WithFeatured`, `WithLimit`, `WithOffset`, `WithEmbedding`). Sentinel
+  `ErrNotFound` and wrapped `DatabaseError`. The comment at the top of
+  `prompt.go` documents the tables and the visibility rule.
 - `internal/embeddings/`: client for the Text Embeddings Inference server that
   makes the embedding of a query, and the constants of the embedding model.
 - `internal/health/`: `Liveness` and `Readiness` probe handlers.
@@ -59,11 +59,11 @@ newline).
   registers tools via `tools.NewTools(logger, promptRepository).Register(...)`.
   `NewHTTPHandler` serves it over Streamable HTTP.
 - `internal/mcpserver/tools/`: MCP tool structs and handlers (`prompt_search`,
-  `prompt_get`). Input/output schemas are derived from `json` and `jsonschema`
-  struct tags via `mcp.AddTool`; fields without `omitempty` are required.
-  Handlers check the scope, then resolve the organization with
-  `auth.Organization`. Database errors are logged and returned as a generic
-  message.
+  `prompt_get`, `category_list`, `tag_list`). Input/output schemas are derived
+  from `json` and `jsonschema` struct tags via `mcp.AddTool`; fields without
+  `omitempty` are required. Handlers check the scope, then resolve the
+  organization with `auth.Organization`. Database errors are logged and
+  returned as a generic message.
 - `internal/auth/`:
   - `discovery.go`: `DiscoverJWKSURL` reads the JWKS URL from the metadata of
     `ISSUER`.
@@ -97,7 +97,9 @@ kik-prompts, in the same order. The reference is its `prompts/search.py` and
 
 Without an embedding server, or if it fails or runs another model, a search
 only looks at words. An empty query lists all prompts, featured and newest
-first. The `#tag` and `n:author` searches of the gallery are not supported.
+first. The `category` and `tags` parameters are accepted but ignored in the
+model for now, and `category_list` and `tag_list` return dummy values. The
+`#tag` and `n:author` searches of the gallery are not supported.
 
 ## Tenancy and data
 

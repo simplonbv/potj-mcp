@@ -26,4 +26,6 @@ func NewTools(logger *slog.Logger, promptRepository model.PromptRepository, embe
 func (t *Tools) Register(server *mcp.Server) {
 	mcp.AddTool(server, PromptSearchTool, t.PromptSearch)
 	mcp.AddTool(server, PromptGetTool, t.PromptGet)
+	mcp.AddTool(server, CategoryListTool, t.CategoryList)
+	mcp.AddTool(server, TagListTool, t.TagList)
 }

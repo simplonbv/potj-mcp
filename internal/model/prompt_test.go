@@ -171,3 +171,24 @@ func TestSearchPromptsDatabaseError(t *testing.T) {
 	var dbErr *model.DatabaseError
 	assert.ErrorAs(t, err, &dbErr)
 }
+
+// The category and tags are ignored for now.
+func TestSearchPromptsCategoryAndTags(t *testing.T) {
+	mock := newMock(t)
+	mock.ExpectQuery(`SELECT id, title, description FROM visible\s+ORDER BY`).WithArgs(51, 0).
+		WillReturnRows(mock.NewRows([]string{"id", "title", "description"}))
+	repository := model.NewPostgresPromptRepository(mock)
+	_, _, _, err := repository.SearchPrompts(context.Background(), "leiden", "",
+		model.WithCategory("reply"), model.WithTags("brief", "klacht"))
+	require.NoError(t, err)
+}
+
+func TestListCategoriesAndTags(t *testing.T) {
+	repository := model.NewPostgresPromptRepository(newMock(t))
+	categories, err := repository.ListCategories(context.Background(), "leiden")
+	require.NoError(t, err)
+	assert.Contains(t, categories, "reply")
+	tags, err := repository.ListTags(context.Background(), "leiden")
+	require.NoError(t, err)
+	assert.Contains(t, tags, "brief")
+}

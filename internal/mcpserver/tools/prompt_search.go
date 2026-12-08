@@ -11,10 +11,12 @@ import (
 )
 
 type PromptSearchInput struct {
-	Query     string `json:"query" jsonschema:"what to find prompts for, preferably in Dutch: a short description of the task, or words from the prompt such as a name or acronym. Leave empty to list all prompts"`
-	Featured  bool   `json:"featured,omitempty" jsonschema:"only include featured prompts"`
-	Offset    *int   `json:"offset,omitempty" jsonschema:"offset when batching results"`
-	BatchSize *int   `json:"batch_size,omitempty" jsonschema:"maximum number of results to return (default 50, at most 500)"`
+	Query     string   `json:"query" jsonschema:"what to find prompts for, preferably in Dutch: a short description of the task, or words from the prompt such as a name or acronym. Leave empty to list all prompts"`
+	Category  string   `json:"category,omitempty" jsonschema:"category to search in, as returned by category_list. Not supported yet: it does not filter the results"`
+	Tags      []string `json:"tags,omitempty" jsonschema:"tags to search for, as returned by tag_list. Not supported yet: they do not filter the results"`
+	Featured  bool     `json:"featured,omitempty" jsonschema:"only include featured prompts"`
+	Offset    *int     `json:"offset,omitempty" jsonschema:"offset when batching results"`
+	BatchSize *int     `json:"batch_size,omitempty" jsonschema:"maximum number of results to return (default 50, at most 500)"`
 }
 
 type Prompt struct {
@@ -39,6 +41,12 @@ func (t *Tools) PromptSearch(ctx context.Context, req *mcp.CallToolRequest, inpu
 	}
 
 	var criteria []model.PromptFilter
+	if input.Category != "" {
+		criteria = append(criteria, model.WithCategory(input.Category))
+	}
+	if len(input.Tags) > 0 {
+		criteria = append(criteria, model.WithTags(input.Tags...))
+	}
 	if input.Featured {
 		criteria = append(criteria, model.WithFeatured())
 	}
