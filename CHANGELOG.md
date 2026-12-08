@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.1.0](https://github.com/simplonbv/potj-mcp/compare/v1.0.0...v1.1.0) (2026-12-08)
+
+
+### Features
+
+* support MCP protocol version 2026-07-28 ([#18](https://github.com/simplonbv/potj-mcp/issues/18)) ([b566452](https://github.com/simplonbv/potj-mcp/commit/b566452a9229221f730300900a2b34319c082b20))
+* **tool:** search prompts by words and meaning ([#14](https://github.com/simplonbv/potj-mcp/issues/14)) ([e2e2fe9](https://github.com/simplonbv/potj-mcp/commit/e2e2fe9e304fa2a7e0d4bd01f3218c936b1bbab4))
+
+
+### Bug Fixes
+
+* resolve Dependabot and code scanning alerts ([#15](https://github.com/simplonbv/potj-mcp/issues/15)) ([5e7168b](https://github.com/simplonbv/potj-mcp/commit/5e7168b80b9b4cb4cbd1234b62cc87ff88f9f3e4))
+
 ## 1.0.0 (2026-12-03)
 
 
