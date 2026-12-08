@@ -79,7 +79,6 @@ newline).
     usable organization (403).
   - `scope.go`: Tool handlers check scopes on each call. Trusted stdio starts
     with all supported scopes.
-  - `oauth.go`: PKCE `OAuthHandler` (currently unwired in `main.go`).
 
 ## Search
 
