@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"promptsonthejob.nl/mcp/internal/embeddings"
+	"promptsonthejob.nl/mcp/internal/metrics/metricstest"
 	"promptsonthejob.nl/mcp/internal/model"
 )
 
@@ -246,4 +247,37 @@ func TestIntegrationRelevance(t *testing.T) {
 		paged = append(paged, ids(prompts)...)
 	}
 	assert.Equal(t, all, paged)
+}
+
+func TestIntegrationQueryMetrics(t *testing.T) {
+	ctx := context.Background()
+	integrationPool(t)
+	recorded := metricstest.New(t)
+	pool, err := model.NewPool(ctx, os.Getenv("POTJ_TEST_DSN"))
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	repository := model.NewPostgresPromptRepository(pool)
+
+	require.NoError(t, pool.Ping(ctx))
+	_, _, _, err = repository.SearchPrompts(ctx, "test", "")
+	require.NoError(t, err)
+	_, _, _, err = repository.SearchPrompts(ctx, "test", "cake")
+	require.NoError(t, err)
+	_, _, _, err = repository.SearchPrompts(ctx, "other", "cake",
+		model.WithEmbedding(make([]float32, embeddings.Dimensions)))
+	require.NoError(t, err)
+	_, err = repository.GetPromptByID(ctx, "test", 1)
+	require.NoError(t, err)
+	// Not finding a prompt is not a database error.
+	_, err = repository.GetPromptByID(ctx, "test", 999)
+	require.ErrorIs(t, err, model.ErrNotFound)
+	_, err = repository.GetPromptByID(ctx, "missing", 1)
+	require.Error(t, err)
+
+	const system = ",db.system.name=postgresql"
+	assert.Equal(t, map[string]int{
+		"db.query.summary=search_prompts" + system:                   3,
+		"db.query.summary=get_prompt" + system:                       2,
+		"db.query.summary=get_prompt" + system + ",error.type=42P01": 1,
+	}, recorded.Counts(t, "db.client.operation.duration"))
 }

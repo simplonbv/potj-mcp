@@ -48,7 +48,12 @@ func Connect(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 // use. The HTTP server uses this so it can start (and report not ready) while
 // the database is unavailable.
 func NewPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
-	return pgxpool.New(ctx, dsn)
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	config.ConnConfig.Tracer = newQueryTracer()
+	return pgxpool.NewWithConfig(ctx, config)
 }
 
 // hubSlug follows the hub slug rules of kik_oidc.hubs.
