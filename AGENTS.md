@@ -64,6 +64,8 @@ newline).
   `auth.Organization`. Database errors are logged and returned as a generic
   message.
 - `internal/auth/`:
+  - `discovery.go`: `DiscoverJWKSURL` reads the JWKS URL from the metadata of
+    `ISSUER`.
   - `validator.go`: `Validator` validates JWTs against `ISSUER`, `AUDIENCE`,
     and an eagerly refreshed `jwk.Cache` (fails startup if JWKS unreachable).
   - `organization.go`: `OrganizationFromClaim` accepts the `organization`
