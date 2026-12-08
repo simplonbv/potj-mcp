@@ -31,7 +31,8 @@ newline).
 
 - `main.go`: `urfave/cli/v3` entrypoint configuring `DSN`, `AUDIENCE`,
   `ISSUER`, `URL`, `TRANSPORT` (`stdio` | `sse`), `PORT`, `ORGANIZATION` (stdio
-  only) and `PROMPTS_EMBEDDING_URL` (optional). Logs go to stderr: stdout is
+  only), `PROMPTS_EMBEDDING_URL` (optional) and `METRICS_PORT` (default 9464,
+  `0` is off, not used by stdio). Logs go to stderr: stdout is
   the MCP stream of the stdio transport. `runStdio` requires a reachable
   database and a valid organization. `runHTTP` creates the pool without
   requiring the database, serves `GET /healthz` (200, no DB) and `GET /readyz`
@@ -47,23 +48,25 @@ newline).
 - `internal/model/`: Data layer (`PromptRepository`,
   `PostgresPromptRepository`). Depends on a minimal `Connection` interface
   (`QueryRow`, `Query`) so repository methods can be unit-tested with
-  `pgxmock/v6`. Every method takes the organization slug. Search filtering
-  uses functional options (`PromptFilter`: `WithFeatured`, `WithLimit`,
-  `WithOffset`, `WithEmbedding`). Sentinel `ErrNotFound` and
-  wrapped `DatabaseError`. The comment at the top of `prompt.go` documents
-  the tables and the visibility rule.
+  `pgxmock/v6`. Every method takes the organization slug. Search filtering uses
+  functional options (`PromptFilter`: `WithType`, `WithCategory`,
+  `WithTags`, `WithFeatured`, `WithLimit`, `WithOffset`, `WithEmbedding`).
+  Sentinel `ErrNotFound` and wrapped `DatabaseError`. The comment at the top of
+  `prompt.go` documents the tables and the visibility rule.
 - `internal/embeddings/`: client for the Text Embeddings Inference server that
   makes the embedding of a query, and the constants of the embedding model.
 - `internal/health/`: `Liveness` and `Readiness` probe handlers.
+- `internal/metrics/`: OpenTelemetry meter provider and the handler for
+  `/metrics`. See [Metrics](#metrics).
 - `internal/mcpserver/`: `NewMCPServer` initializes the `go-sdk/mcp` server and
   registers tools via `tools.NewTools(logger, promptRepository).Register(...)`.
   `NewHTTPHandler` serves it over Streamable HTTP.
 - `internal/mcpserver/tools/`: MCP tool structs and handlers (`prompt_search`,
-  `prompt_get`). Input/output schemas are derived from `json` and `jsonschema`
-  struct tags via `mcp.AddTool`; fields without `omitempty` are required.
-  Handlers check the scope, then resolve the organization with
-  `auth.Organization`. Database errors are logged and returned as a generic
-  message.
+  `prompt_get`, `category_list`, `tag_list`). Input/output schemas are derived
+  from `json` and `jsonschema` struct tags via `mcp.AddTool`; fields without
+  `omitempty` are required. Handlers check the scope, then resolve the
+  organization with `auth.Organization`. Database errors are logged and
+  returned as a generic message.
 - `internal/auth/`:
   - `discovery.go`: `DiscoverJWKSURL` reads the JWKS URL from the metadata of
     `ISSUER`.
@@ -97,7 +100,35 @@ kik-prompts, in the same order. The reference is its `prompts/search.py` and
 
 Without an embedding server, or if it fails or runs another model, a search
 only looks at words. An empty query lists all prompts, featured and newest
-first. The `#tag` and `n:author` searches of the gallery are not supported.
+first. The `type`, `category` and `tags` parameters are accepted but ignored in
+the model for now, `category_list` and `tag_list` return dummy values, and the
+type of every prompt is `user`. `promptSearchSchema` sets the valid values and
+the default of `type`. The `#tag` and `n:author` searches of the gallery
+are not supported.
+
+## Metrics
+
+`runHTTP` serves `GET /metrics` in the Prometheus format on `METRICS_PORT`,
+without authentication. Never serve it on `PORT`: everything there is public.
+With stdio no metrics are collected.
+
+- Create instruments in constructors, with `otel.Meter(...)`. `runHTTP` sets
+  the global meter provider before it calls them.
+- Follow the OpenTelemetry semantic conventions for names and attributes.
+- An attribute needs a small, fixed set of values. Never use a query, SQL, a
+  prompt id or anything else a client chooses.
+- `db.client.operation.duration`: latency per query. Give every query a name
+  with `withQueryName` (`internal/model/metrics.go`); a query without one is
+  not measured.
+- `mcp.server.operation.duration`: latency and outcome per tool call.
+- `potj.mcp.requests`: requests per organization, method and tool. Only this
+  counter has the organization; on a histogram it would give too many series.
+- Add a new tool to `tools.Exists`, or it is measured as `_OTHER`.
+- `gen_ai.client.operation.duration`: latency and outcome per request to the
+  embedding server. With an `error.type` that search only looked at words.
+- Check metrics in tests with `internal/metrics/metricstest`.
+- The Go runtime metrics have OpenTelemetry names, such as
+  `go_goroutine_count`.
 
 ## Tenancy and data
 

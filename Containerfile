@@ -25,5 +25,6 @@ COPY --from=build /out/mcp /usr/local/bin/mcp
 USER 65532:65532
 ENV TRANSPORT=sse \
     PORT=8000
-EXPOSE 8000
+# 9464 serves the metrics.
+EXPOSE 8000 9464
 ENTRYPOINT ["/usr/local/bin/mcp"]

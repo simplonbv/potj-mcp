@@ -39,6 +39,14 @@ const (
 	maxBatchSize  = 500
 )
 
+// PromptType tells how a prompt is used.
+type PromptType string
+
+const (
+	PromptTypeUser   PromptType = "user"
+	PromptTypeSystem PromptType = "system"
+)
+
 type PromptEntry struct {
 	ID          int    `json:"id"`
 	Title       string `json:"title"`
@@ -50,17 +58,22 @@ type Prompt struct {
 	// Organization is the slug of the hub a prompt is shared in, or empty for
 	// a prompt shared with every organization.
 	Organization string `json:"organization"`
-	Category     string `json:"category"`
-	Prompt       string `json:"prompt_text"`
-	Featured     bool   `json:"featured"`
+	// TODO: this is always PromptTypeUser until the database has a type.
+	Type     PromptType `json:"type"`
+	Category string     `json:"category"`
+	Prompt   string     `json:"prompt_text"`
+	Featured bool       `json:"featured"`
 }
 
 type promptQueryFilter struct {
-	query     string
-	embedding []float32
-	featured  bool
-	limit     int
-	offset    int
+	query      string
+	embedding  []float32
+	promptType PromptType
+	category   string
+	tags       []string
+	featured   bool
+	limit      int
+	offset     int
 }
 
 type PromptFilter func(*promptQueryFilter)
@@ -80,6 +93,33 @@ func WithOffset(v int) PromptFilter {
 		if v > 0 {
 			f.offset = v
 		}
+	}
+}
+
+// WithType only returns prompts of the given type.
+//
+// TODO: SearchPrompts ignores this until the database has a type.
+func WithType(v PromptType) PromptFilter {
+	return func(f *promptQueryFilter) {
+		f.promptType = v
+	}
+}
+
+// WithCategory only returns prompts in the given category.
+//
+// TODO: SearchPrompts ignores this for now.
+func WithCategory(v string) PromptFilter {
+	return func(f *promptQueryFilter) {
+		f.category = v
+	}
+}
+
+// WithTags only returns prompts with the given tags.
+//
+// TODO: SearchPrompts ignores this for now.
+func WithTags(v ...string) PromptFilter {
+	return func(f *promptQueryFilter) {
+		f.tags = v
 	}
 }
 
@@ -112,6 +152,10 @@ type PromptRepository interface {
 	// GetPromptByID returns a prompt visible to the given organization, or
 	// ErrNotFound.
 	GetPromptByID(ctx context.Context, organization string, id int) (*Prompt, error)
+	// ListCategories returns all categories for the given organization.
+	ListCategories(ctx context.Context, organization string) ([]string, error)
+	// ListTags returns all tags for the given organization.
+	ListTags(ctx context.Context, organization string) ([]string, error)
 }
 
 type PostgresPromptRepository struct {
@@ -240,7 +284,7 @@ func (r PostgresPromptRepository) SearchPrompts(ctx context.Context, organizatio
 	sql += fmt.Sprintf("\nORDER BY %s\nLIMIT %s OFFSET %s",
 		order, params.add(flt.limit+1), params.add(flt.offset))
 
-	rows, err := r.conn.Query(ctx, sql, params...)
+	rows, err := r.conn.Query(withQueryName(ctx, "search_prompts"), sql, params...)
 	if err != nil {
 		return nil, 0, false, &DatabaseError{err}
 	}
@@ -265,9 +309,9 @@ func (r PostgresPromptRepository) GetPromptByID(ctx context.Context, organizatio
 		return nil, err
 	}
 
-	prompt := &Prompt{}
+	prompt := &Prompt{Type: PromptTypeUser}
 	var inHub bool
-	err = r.conn.QueryRow(ctx, visiblePrompts(table)+`
+	err = r.conn.QueryRow(withQueryName(ctx, "get_prompt"), visiblePrompts(table)+`
 SELECT id, title, description, category, body, featured, in_hub
 FROM visible
 WHERE id = $1`, id).Scan(
@@ -282,4 +326,14 @@ WHERE id = $1`, id).Scan(
 		prompt.Organization = organization
 	}
 	return prompt, nil
+}
+
+// TODO: return the real categories instead of these dummy values.
+func (r PostgresPromptRepository) ListCategories(context.Context, string) ([]string, error) {
+	return []string{"system", "summarise", "analyse", "ideas", "residents", "reply", "other"}, nil
+}
+
+// TODO: return the real tags instead of these dummy values.
+func (r PostgresPromptRepository) ListTags(context.Context, string) ([]string, error) {
+	return []string{"bezwaar", "brief", "klacht", "notulen", "wmo"}, nil
 }

@@ -18,10 +18,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"github.com/urfave/cli/v3"
+	"go.opentelemetry.io/otel"
 	"promptsonthejob.nl/mcp/internal/auth"
 	"promptsonthejob.nl/mcp/internal/embeddings"
 	"promptsonthejob.nl/mcp/internal/health"
 	"promptsonthejob.nl/mcp/internal/mcpserver"
+	"promptsonthejob.nl/mcp/internal/metrics"
 	"promptsonthejob.nl/mcp/internal/model"
 )
 
@@ -126,6 +128,12 @@ func main() {
 				Value:   8000,
 				Sources: cli.EnvVars("PORT"),
 			},
+			&cli.Uint32Flag{
+				Name:    "metrics-port",
+				Usage:   "Port for /metrics, only used by the sse transport; 0 turns metrics off",
+				Value:   9464,
+				Sources: cli.EnvVars("METRICS_PORT"),
+			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.String("transport") == "stdio" {
@@ -166,10 +174,28 @@ func runStdio(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error 
 }
 
 // runHTTP serves the Streamable HTTP transport with bearer authentication,
-// plus the unauthenticated probe endpoints /healthz and /readyz.
+// plus the unauthenticated probe endpoints /healthz and /readyz. The metrics
+// have their own port, because everything on the main port is public.
 func runHTTP(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	port, metricsPort := cmd.Uint32("port"), cmd.Uint32("metrics-port")
+	var metricsServer *http.Server
+	if metricsPort != 0 {
+		if metricsPort == port {
+			return errors.New("--metrics-port (METRICS_PORT) must differ from --port (PORT)")
+		}
+		provider, handler, err := metrics.New()
+		if err != nil {
+			return fmt.Errorf("can not initialize metrics: %w", err)
+		}
+		// Before anything that creates a metric.
+		otel.SetMeterProvider(provider)
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", handler)
+		metricsServer = newHTTPServer(metricsPort, mux)
+	}
 
 	// Do not require the database at startup: /readyz reports it, so a
 	// database outage takes pods out of service instead of crash-looping them.
@@ -220,18 +246,19 @@ func runHTTP(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
 
 	mux.Handle("/mcp", validator.Protect(wellKnownProtectedResourceUrl, mcpserver.NewHTTPHandler(server)))
 
-	port := cmd.Uint32("port")
-	httpServer := &http.Server{
-		Addr:              fmt.Sprintf(":%d", port),
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	errs := make(chan error, 1)
+	httpServer := newHTTPServer(port, mux)
+	errs := make(chan error, 2)
 	go func() {
 		log.Printf("Listening on port %d", port)
 		log.Printf("MCP service available at %s", mcpUrl)
 		errs <- httpServer.ListenAndServe()
 	}()
+	if metricsServer != nil {
+		go func() {
+			log.Printf("Metrics available on port %d", metricsPort)
+			errs <- metricsServer.ListenAndServe()
+		}()
+	}
 
 	select {
 	case err := <-errs:
@@ -241,8 +268,18 @@ func runHTTP(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
 	log.Print("Shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := httpServer.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	err = httpServer.Shutdown(shutdownCtx)
+	// Last, so the final requests can still be scraped.
+	if metricsServer != nil {
+		err = errors.Join(err, metricsServer.Shutdown(shutdownCtx))
 	}
-	return nil
+	return err
+}
+
+func newHTTPServer(port uint32, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              fmt.Sprintf(":%d", port),
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
 }
