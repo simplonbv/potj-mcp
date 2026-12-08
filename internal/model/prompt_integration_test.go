@@ -2,7 +2,10 @@
 
 // Integration test against a real PostgreSQL. It creates (and drops) the
 // schemas org_test, org_other, org_nogrant and the table public.prompts_prompt,
-// so only run it against a disposable database:
+// so only run it against a disposable database. It needs pgvector:
+//
+//	docker run --rm -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:5432:5432 \
+//	    docker.io/pgvector/pgvector:0.8.7-pg19-trixie
 //
 //	POTJ_TEST_DSN=postgresql://postgres:postgres@localhost:5432/postgres \
 //	    go test -tags integration ./internal/model/
@@ -13,12 +16,14 @@ package model_test
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"promptsonthejob.nl/mcp/internal/embeddings"
 	"promptsonthejob.nl/mcp/internal/model"
 )
 
@@ -36,10 +41,14 @@ const integrationTable = `(
 	featured boolean NOT NULL,
 	tags jsonb NOT NULL,
 	created_at timestamptz NOT NULL,
-	updated_at timestamptz NOT NULL DEFAULT now()
+	updated_at timestamptz NOT NULL DEFAULT now(),
+	embedding_vector public.vector,
+	embedding_model varchar(200) NOT NULL DEFAULT ''
 )`
 
-func integrationPool(t *testing.T) *pgxpool.Pool {
+// integrationPool returns a pool for the role of the MCP server, and one for
+// the owner of the tables.
+func integrationPool(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
 	t.Helper()
 	dsn := os.Getenv("POTJ_TEST_DSN")
 	if dsn == "" {
@@ -51,6 +60,7 @@ func integrationPool(t *testing.T) *pgxpool.Pool {
 	t.Cleanup(admin.Close)
 
 	setup := []string{
+		`CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public`,
 		`DROP SCHEMA IF EXISTS org_test, org_other, org_nogrant CASCADE`,
 		`DROP TABLE IF EXISTS public.prompts_prompt`,
 		`DROP SEQUENCE IF EXISTS public.prompts_prompt_id_seq`,
@@ -94,7 +104,7 @@ func integrationPool(t *testing.T) *pgxpool.Pool {
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	return pool
+	return pool, admin
 }
 
 func ids(prompts []model.PromptEntry) []int {
@@ -107,7 +117,8 @@ func ids(prompts []model.PromptEntry) []int {
 
 func TestIntegration(t *testing.T) {
 	ctx := context.Background()
-	repository := model.NewPostgresPromptRepository(integrationPool(t))
+	pool, _ := integrationPool(t)
+	repository := model.NewPostgresPromptRepository(pool)
 
 	search := func(org, q string, filters ...model.PromptFilter) []int {
 		t.Helper()
@@ -161,4 +172,77 @@ func TestIntegration(t *testing.T) {
 	_, err = repository.GetPromptByID(ctx, "unknown", 1)
 	var dbErr *model.DatabaseError
 	assert.ErrorAs(t, err, &dbErr)
+}
+
+func TestIntegrationRelevance(t *testing.T) {
+	ctx := context.Background()
+	pool, admin := integrationPool(t)
+	repository := model.NewPostgresPromptRepository(pool)
+	_, err := admin.Exec(ctx, `TRUNCATE public.prompts_prompt, org_test.prompts_prompt, org_other.prompts_prompt`)
+	require.NoError(t, err)
+
+	// insert adds a prompt at the given cosine distance from the query vector
+	// [1, 0]; no model means no embedding. A higher id is newer.
+	insert := func(schema string, id int, title, body, embeddingModel string, distance float64, featured bool) {
+		t.Helper()
+		var vector *string
+		if embeddingModel != "" {
+			cos := 1 - distance
+			v := fmt.Sprintf("[%f,%f]", cos, math.Sqrt(1-cos*cos))
+			if embeddingModel != embeddings.ModelName {
+				v = "[1,0,0]"
+			}
+			vector = &v
+		}
+		reach := "hub"
+		if schema == "public" {
+			reach = "all"
+		}
+		_, err := admin.Exec(ctx, fmt.Sprintf(`INSERT INTO %s.prompts_prompt
+			(id, user_id, title, category, summary, description, body, status, reach, featured, tags, created_at,
+				embedding_vector, embedding_model)
+			VALUES ($1::int, 1, $2, '', '', '', $3, 'published', $4, $5, '[]', now() + make_interval(hours => $1::int),
+				$6::text::public.vector, $7)`, schema),
+			id, title, body, reach, featured, vector, embeddingModel)
+		require.NoError(t, err)
+	}
+	const current = embeddings.ModelName
+	insert("public", 1, "Verslag maken", "", current, 0.30, false)
+	insert("org_test", 2, "Vergaderverslag controleren", "", current, 0.36, false)
+	insert("public", 3, "Verslag zonder embedding", "", "", 0, false)
+	insert("org_test", 4, "Verslag met oud model", "", "old/model", 0, false)
+	insert("public", 5, "Actiepunten", "Uit het verslag.", current, 0.90, true)
+	insert("org_test", 6, "Notulen uitwerken", "", current, 0.33, true)
+	insert("public", 7, "Agenda", "", current, 0.46, false)
+	insert("public", 8, "Planning", "", current, 0.48, true)
+	insert("org_test", 9, "Oud model", "", "old/model", 0, false)
+	insert("org_other", 10, "Verslag elders", "", current, 0, false)
+
+	vector := model.WithEmbedding([]float32{1, 0})
+	search := func(q string, filters ...model.PromptFilter) []int {
+		t.Helper()
+		prompts, _, _, err := repository.SearchPrompts(ctx, "test", q, filters...)
+		require.NoError(t, err)
+		return ids(prompts)
+	}
+	all := []int{1, 2, 4, 3, 5, 6, 7}
+	assert.Equal(t, all, search("verslag", vector))
+	assert.Equal(t, all, search("Het VERSLAG?", vector))
+	assert.Equal(t, []int{5, 6}, search("verslag", vector, model.WithFeatured()))
+	// Words in any order, and only the meaning of common words.
+	assert.Equal(t, []int{2}, search("controleren verga"))
+	assert.Equal(t, []int{1, 6, 2, 7}, search("de het", vector))
+	// Without an embedding.
+	assert.Equal(t, []int{4, 3, 2, 1, 5}, search("verslag"))
+	assert.Equal(t, []int{}, search("de het"))
+
+	paged := []int{}
+	for offset, more := 0, true; more; {
+		var prompts []model.PromptEntry
+		prompts, offset, more, err = repository.SearchPrompts(ctx, "test", "verslag", vector,
+			model.WithLimit(2), model.WithOffset(offset))
+		require.NoError(t, err)
+		paged = append(paged, ids(prompts)...)
+	}
+	assert.Equal(t, all, paged)
 }
