@@ -124,6 +124,8 @@ With stdio no metrics are collected.
 - `potj.mcp.requests`: requests per organization, method and tool. Only this
   counter has the organization; on a histogram it would give too many series.
 - Add a new tool to `tools.Exists`, or it is measured as `_OTHER`.
+- `gen_ai.client.operation.duration`: latency and outcome per request to the
+  embedding server. With an `error.type` that search only looked at words.
 - Check metrics in tests with `internal/metrics/metricstest`.
 - The Go runtime metrics have OpenTelemetry names, such as
   `go_goroutine_count`.

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"promptsonthejob.nl/mcp/internal/metrics/metricstest"
 )
 
 func answer(model string, vectors ...[]float32) map[string]any {
@@ -20,7 +21,16 @@ func answer(model string, vectors ...[]float32) map[string]any {
 	return map[string]any{"model": model, "data": data}
 }
 
+// counted is what the metrics hold after one request.
+func counted(errorType string) map[string]int {
+	if errorType != "" {
+		errorType = "error.type=" + errorType + ","
+	}
+	return map[string]int{errorType + "gen_ai.operation.name=embeddings,gen_ai.request.model=" + ModelName: 1}
+}
+
 func TestEmbedQuery(t *testing.T) {
+	recorded := metricstest.New(t)
 	vector := make([]float32, Dimensions)
 	vector[0] = 0.25
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,22 +46,25 @@ func TestEmbedQuery(t *testing.T) {
 	got, err := NewClient(server.URL+"/").EmbedQuery(context.Background(), "Wat is de Woo?")
 	require.NoError(t, err)
 	assert.Equal(t, vector, got)
+	assert.Equal(t, counted(""), recorded.Counts(t, "gen_ai.client.operation.duration"))
 }
 
 func TestEmbedQueryUnusableAnswer(t *testing.T) {
 	vector := make([]float32, Dimensions)
 	for name, tc := range map[string]struct {
-		status int
-		body   any
+		status    int
+		body      any
+		errorType string
 	}{
-		"error status":     {http.StatusTooManyRequests, answer(ModelName, vector)},
-		"not an answer":    {http.StatusOK, "hello"},
-		"other model":      {http.StatusOK, answer("other/model", vector)},
-		"other dimensions": {http.StatusOK, answer(ModelName, vector[1:])},
-		"no vector":        {http.StatusOK, answer(ModelName)},
-		"two vectors":      {http.StatusOK, answer(ModelName, vector, vector)},
+		"error status":     {http.StatusTooManyRequests, answer(ModelName, vector), "429"},
+		"not an answer":    {http.StatusOK, "hello", "invalid_response"},
+		"other model":      {http.StatusOK, answer("other/model", vector), "wrong_model"},
+		"other dimensions": {http.StatusOK, answer(ModelName, vector[1:]), "invalid_response"},
+		"no vector":        {http.StatusOK, answer(ModelName), "invalid_response"},
+		"two vectors":      {http.StatusOK, answer(ModelName, vector, vector), "invalid_response"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			recorded := metricstest.New(t)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tc.status)
 				_ = json.NewEncoder(w).Encode(tc.body)
@@ -61,11 +74,13 @@ func TestEmbedQueryUnusableAnswer(t *testing.T) {
 			assert.Nil(t, got)
 			require.Error(t, err)
 			assert.NotContains(t, err.Error(), "geheim")
+			assert.Equal(t, counted(tc.errorType), recorded.Counts(t, "gen_ai.client.operation.duration"))
 		})
 	}
 }
 
 func TestEmbedQueryTimeout(t *testing.T) {
+	recorded := metricstest.New(t)
 	done := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-done }))
 	defer server.Close()
@@ -77,4 +92,5 @@ func TestEmbedQueryTimeout(t *testing.T) {
 	_, err := client.EmbedQuery(context.Background(), "geheim")
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "geheim")
+	assert.Equal(t, counted("timeout"), recorded.Counts(t, "gen_ai.client.operation.duration"))
 }
