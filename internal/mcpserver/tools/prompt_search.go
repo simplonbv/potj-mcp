@@ -110,4 +110,5 @@ var PromptSearchTool = &mcp.Tool{
 	Title:       "Search for prompts",
 	Description: "Search for prompts that help to accomplish a common task. Finds prompts that contain the words of the query or have a similar meaning, most relevant first.",
 	InputSchema: promptSearchSchema(),
+	Annotations: readOnly(),
 }

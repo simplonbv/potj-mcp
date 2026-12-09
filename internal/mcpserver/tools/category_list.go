@@ -45,4 +45,5 @@ var CategoryListTool = &mcp.Tool{
 	Name:        "category_list",
 	Title:       "List all categories",
 	Description: "List all categories of prompts.",
+	Annotations: readOnly(),
 }
