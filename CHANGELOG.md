@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/simplonbv/potj-mcp/compare/v1.3.0...v1.4.0) (2026-12-09)
+
+
+### Features
+
+* annotate the tools as read-only ([#31](https://github.com/simplonbv/potj-mcp/issues/31)) ([090ad39](https://github.com/simplonbv/potj-mcp/commit/090ad397be8d5c941e4a7512c525524058d9920d))
+
 ## [1.3.0](https://github.com/simplonbv/potj-mcp/compare/v1.2.0...v1.3.0) (2026-12-09)
 
 
