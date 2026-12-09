@@ -60,4 +60,5 @@ var PromptGetTool = &mcp.Tool{
 	Name:        "prompt_get",
 	Title:       "Get a specific prompt",
 	Description: "Get the full text and details of one prompt by its id.",
+	Annotations: readOnly(),
 }

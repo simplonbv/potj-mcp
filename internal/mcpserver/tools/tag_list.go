@@ -45,4 +45,5 @@ var TagListTool = &mcp.Tool{
 	Name:        "tag_list",
 	Title:       "List all tags",
 	Description: "List all tags of prompts.",
+	Annotations: readOnly(),
 }

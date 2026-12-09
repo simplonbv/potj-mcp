@@ -41,3 +41,14 @@ func (t *Tools) Register(server *mcp.Server) {
 	mcp.AddTool(server, CategoryListTool, t.CategoryList)
 	mcp.AddTool(server, TagListTool, t.TagList)
 }
+
+// readOnly is the annotation of a tool that only reads prompts. Kik-OS only
+// offers a tool to its model without asking if it is read-only.
+func readOnly() *mcp.ToolAnnotations {
+	closed := false
+	return &mcp.ToolAnnotations{
+		ReadOnlyHint:   true,
+		IdempotentHint: true,
+		OpenWorldHint:  &closed,
+	}
+}

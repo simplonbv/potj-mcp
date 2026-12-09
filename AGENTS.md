@@ -69,6 +69,9 @@ newline).
   `omitempty` are required. Handlers check the scope, then resolve the
   organization with `auth.Organization`. Database errors are logged and
   returned as a generic message.
+  Every tool is annotated with `readOnly()`: Kik-OS only offers read-only
+  tools to its model unless the server allows actions. A tool that changes
+  something must not use it.
 - `internal/auth/`:
   - `discovery.go`: `DiscoverJWKSURL` reads the JWKS URL from the metadata of
     `ISSUER`.
