@@ -33,10 +33,12 @@ newline).
   `ISSUER`, `URL`, `TRANSPORT` (`stdio` | `sse`), `PORT`, `ORGANIZATION` (stdio
   only), `PROMPTS_EMBEDDING_URL` (optional) and `METRICS_PORT` (default 9464,
   `0` is off, not used by stdio). Logs go to stderr: stdout is
-  the MCP stream of the stdio transport. `runStdio` requires a reachable
-  database and a valid organization. `runHTTP` creates the pool without
-  requiring the database, serves `GET /healthz` (200, no DB) and `GET /readyz`
-  (200 only when a DB ping succeeds, else 503), both unauthenticated, plus
+  the MCP stream of the stdio transport. They are JSON when stderr is not a
+  terminal, else colored text (`tint`); log with `slog`, never `log`.
+  `runStdio` requires a reachable database and a valid organization.
+  `runHTTP` creates the pool without requiring the database, serves
+  `GET /healthz` (200, no DB) and `GET /readyz` (200 only when a DB ping
+  succeeds, else 503), both unauthenticated, plus
   `/mcp` (`mcpserver.NewHTTPHandler` behind `validator.Protect`) and
   `/.well-known/oauth-protected-resource`, and shuts down gracefully on
   SIGTERM.
