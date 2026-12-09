@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/simplonbv/potj-mcp/compare/v1.2.0...v1.3.0) (2026-12-09)
+
+
+### Features
+
+* log JSON without a terminal, coloured text with one ([#29](https://github.com/simplonbv/potj-mcp/issues/29)) ([8244fb1](https://github.com/simplonbv/potj-mcp/commit/8244fb107f573f64630e3f49d2430af72ac4c64a))
+
 ## [1.2.0](https://github.com/simplonbv/potj-mcp/compare/v1.1.0...v1.2.0) (2026-12-08)
 
 
