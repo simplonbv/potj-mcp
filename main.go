@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -14,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lmittmann/tint"
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
@@ -51,9 +51,20 @@ func isHttpUrl(ctx context.Context, c *cli.Command, s string) error {
 	return nil
 }
 
+// newLogger logs readable, colored text to a terminal and one JSON object per
+// line otherwise, as in a container.
+func newLogger(w *os.File) *slog.Logger {
+	if fi, err := w.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+		return slog.New(tint.NewTextHandler(w, &tint.Options{TimeFormat: time.TimeOnly}))
+	}
+	return slog.New(slog.NewJSONHandler(w, nil))
+}
+
 func main() {
 	// Not stdout: that is the MCP stream of the stdio transport.
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	logger := newLogger(os.Stderr)
+	// Also for packages that log with slog's (or log's) default logger.
+	slog.SetDefault(logger)
 
 	cmd := &cli.Command{
 		Name:                   "Prompts on the Job MCP server",
@@ -144,7 +155,8 @@ func main() {
 	}
 
 	if err := cmd.Run(context.Background(), os.Args); err != nil {
-		log.Fatal(err)
+		logger.Error("exiting", "error", err)
+		os.Exit(1)
 	}
 }
 
@@ -249,13 +261,12 @@ func runHTTP(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
 	httpServer := newHTTPServer(port, mux)
 	errs := make(chan error, 2)
 	go func() {
-		log.Printf("Listening on port %d", port)
-		log.Printf("MCP service available at %s", mcpUrl)
+		logger.Info("listening", "port", port, "url", mcpUrl)
 		errs <- httpServer.ListenAndServe()
 	}()
 	if metricsServer != nil {
 		go func() {
-			log.Printf("Metrics available on port %d", metricsPort)
+			logger.Info("metrics available", "port", metricsPort)
 			errs <- metricsServer.ListenAndServe()
 		}()
 	}
@@ -265,7 +276,7 @@ func runHTTP(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
 		return err
 	case <-ctx.Done():
 	}
-	log.Print("Shutting down")
+	logger.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	err = httpServer.Shutdown(shutdownCtx)

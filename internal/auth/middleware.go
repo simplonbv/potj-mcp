@@ -3,7 +3,7 @@ package auth
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
@@ -21,13 +21,13 @@ func (v *Validator) NewTokenVerifier() sdkauth.TokenVerifier {
 
 		// sub claim is a traceable reference to a real user identity
 		// Log the subject (not the token) on every authenticated request for auditablity
-		log.Printf("authenticated request: sub=%s path=%s", parsed.Subject(), req.URL.Path)
+		slog.InfoContext(ctx, "authenticated request", "sub", parsed.Subject(), "path", req.URL.Path)
 
 		extra := map[string]any{}
 		if organization, err := OrganizationFromToken(parsed); err == nil {
 			extra[organizationExtraKey] = organization
 		} else {
-			log.Printf("refusing token: sub=%s: %v", parsed.Subject(), err)
+			slog.WarnContext(ctx, "refusing token", "sub", parsed.Subject(), "error", err)
 		}
 
 		return &sdkauth.TokenInfo{
