@@ -35,7 +35,8 @@ newline).
   `0` is off, not used by stdio) and `WEB_URL` (the web platform, for the
   `link` of `prompt_get`). Logs go to stderr: stdout is
   the MCP stream of the stdio transport. They are JSON when stderr is not a
-  terminal, else colored text (`tint`); log with `slog`, never `log`.
+  terminal, else colored text (`tint`); log with `slog`, never `log`. See
+  [Logging](#logging).
   `runStdio` requires a reachable database and a valid organization.
   `runHTTP` creates the pool without requiring the database, serves
   `GET /healthz` (200, no DB) and `GET /readyz` (200 only when a DB ping
@@ -59,6 +60,8 @@ newline).
 - `internal/embeddings/`: client for the Text Embeddings Inference server that
   makes the embedding of a query, and the constants of the embedding model.
 - `internal/health/`: `Liveness` and `Readiness` probe handlers.
+- `internal/logging/`: adds the details of a request to log messages. See
+  [Logging](#logging).
 - `internal/metrics/`: OpenTelemetry meter provider and the handler for
   `/metrics`. See [Metrics](#metrics).
 - `internal/mcpserver/`: `NewMCPServer` initializes the `go-sdk/mcp` server and
@@ -121,6 +124,18 @@ The `type` parameter is accepted but ignored in the model for now, and the type
 of every prompt is `user`. `promptSearchSchema` sets the valid values and
 the default of `type`. The `#tag` and `n:author` searches of the gallery
 are not supported.
+
+## Logging
+
+Every message about a request has its `ip`, `user_agent` and `organization`, as
+far as they are known. `logging.NewHandler` takes them from the context:
+
+- Log with the `*Context` functions of `slog`, and do not add these yourself.
+- Each tool call is logged with the name of the `tool`. Never log its arguments
+  or a query: those can contain personal data.
+- `ip` is the last address in `X-Forwarded-For` that is not internal, so a
+  client can not make one up. A proxy with a public address is taken for the
+  client.
 
 ## Metrics
 

@@ -21,12 +21,16 @@ func (v *Validator) NewTokenVerifier() sdkauth.TokenVerifier {
 
 		// sub claim is a traceable reference to a real user identity
 		// Log the subject (not the token) on every authenticated request for auditablity
-		slog.InfoContext(ctx, "authenticated request", "sub", parsed.Subject(), "path", req.URL.Path)
-
+		attributes := []any{"sub", parsed.Subject(), "path", req.URL.Path}
 		extra := map[string]any{}
-		if organization, err := OrganizationFromToken(parsed); err == nil {
+		organization, err := OrganizationFromToken(parsed)
+		if err == nil {
 			extra[organizationExtraKey] = organization
-		} else {
+			// Not in the context yet, which logging.NewHandler uses.
+			attributes = append(attributes, "organization", organization)
+		}
+		slog.InfoContext(ctx, "authenticated request", attributes...)
+		if err != nil {
 			slog.WarnContext(ctx, "refusing token", "sub", parsed.Subject(), "error", err)
 		}
 

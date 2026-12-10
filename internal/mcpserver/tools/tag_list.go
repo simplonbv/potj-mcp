@@ -30,7 +30,7 @@ func (t *Tools) TagList(ctx context.Context, req *mcp.CallToolRequest, _ TagList
 
 	tags, err := t.promptRepository.ListTags(ctx, organization)
 	if err != nil {
-		t.logger.ErrorContext(ctx, "can not list tags", "organization", organization, "error", err)
+		t.logger.ErrorContext(ctx, "can not list tags", "error", err)
 		return nil, nil, errors.New("can not list tags")
 	}
 	// An empty list, not null, if there are none.
