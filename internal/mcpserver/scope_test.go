@@ -44,6 +44,8 @@ func (promptRepository) ListTags(context.Context, string) ([]model.Tag, error) {
 const (
 	legacyVersion = "2025-11-25"
 	modernVersion = "2026-07-28"
+	// With a trailing slash, which the links leave out.
+	webURL = "https://www.example.com/"
 )
 
 // testHTTP is the HTTP handler as used in production, including the token check.
@@ -76,7 +78,7 @@ func newTestHTTP(t *testing.T) *testHTTP {
 	t.Cleanup(cancel)
 	validator, err := auth.NewValidator(ctx, issuer.URL, issuer.URL, "gallery")
 	require.NoError(t, err)
-	server := mcpserver.NewMCPServer(slog.Default(), promptRepository{}, nil)
+	server := mcpserver.NewMCPServer(slog.Default(), promptRepository{}, nil, webURL)
 	return &testHTTP{
 		handler: validator.Protect("https://example.com/.well-known/oauth-protected-resource",
 			mcpserver.NewHTTPHandler(server)),
@@ -267,7 +269,7 @@ func TestLocalToolScopes(t *testing.T) {
 		if grant {
 			serverCtx = auth.WithStdioOrganization(auth.WithStdioScopes(ctx), "leiden")
 		}
-		server := mcpserver.NewMCPServer(slog.Default(), promptRepository{}, nil)
+		server := mcpserver.NewMCPServer(slog.Default(), promptRepository{}, nil, webURL)
 		serverTransport, clientTransport := mcp.NewInMemoryTransports()
 		serverSession, err := server.Connect(serverCtx, serverTransport, nil)
 		require.NoError(t, err)

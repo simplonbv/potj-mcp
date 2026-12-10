@@ -23,6 +23,7 @@ type PromptGetOutput struct {
 	Tags         []string         `json:"tags" jsonschema:"ids of the tags of the prompt, as returned by tag_list"`
 	Prompt       string           `json:"prompt_text" jsonschema:"the prompt text itself"`
 	Featured     bool             `json:"featured" jsonschema:"whether the prompt is featured"`
+	Link         string           `json:"link" jsonschema:"URL of the prompt on the Prompts on the Job website"`
 }
 
 func (t *Tools) PromptGet(ctx context.Context, req *mcp.CallToolRequest, input PromptGetInput) (*mcp.CallToolResult, any, error) {
@@ -52,6 +53,7 @@ func (t *Tools) PromptGet(ctx context.Context, req *mcp.CallToolRequest, input P
 		Tags:     append([]string{}, prompt.Tags...),
 		Prompt:   prompt.Prompt,
 		Featured: prompt.Featured,
+		Link:     t.promptLink(organization, prompt.ID),
 	}
 	return nil, output, nil
 }

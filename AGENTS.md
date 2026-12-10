@@ -32,7 +32,8 @@ newline).
 - `main.go`: `urfave/cli/v3` entrypoint configuring `DSN`, `AUDIENCE`,
   `ISSUER`, `URL`, `TRANSPORT` (`stdio` | `sse`), `PORT`, `ORGANIZATION` (stdio
   only), `PROMPTS_EMBEDDING_URL` (optional) and `METRICS_PORT` (default 9464,
-  `0` is off, not used by stdio). Logs go to stderr: stdout is
+  `0` is off, not used by stdio) and `WEB_URL` (the web platform, for the
+  `link` of `prompt_get`). Logs go to stderr: stdout is
   the MCP stream of the stdio transport. They are JSON when stderr is not a
   terminal, else colored text (`tint`); log with `slog`, never `log`.
   `runStdio` requires a reachable database and a valid organization.
@@ -61,14 +62,16 @@ newline).
 - `internal/metrics/`: OpenTelemetry meter provider and the handler for
   `/metrics`. See [Metrics](#metrics).
 - `internal/mcpserver/`: `NewMCPServer` initializes the `go-sdk/mcp` server and
-  registers tools via `tools.NewTools(logger, promptRepository).Register(...)`.
+  registers tools via `tools.NewTools(...).Register(...)`.
   `NewHTTPHandler` serves it over Streamable HTTP.
 - `internal/mcpserver/tools/`: MCP tool structs and handlers (`prompt_search`,
   `prompt_get`, `category_list`, `tag_list`). Input/output schemas are derived
   from `json` and `jsonschema` struct tags via `mcp.AddTool`; fields without
   `omitempty` are required. Handlers check the scope, then resolve the
   organization with `auth.Organization`. Database errors are logged and
-  returned as a generic message.
+  returned as a generic message. The `link` of `prompt_get` is
+  `<WEB_URL>/<slug>/apps/prompts/prompt/<id>/`, the prompt's page in
+  kik-prompts, in the hub of the organization of the request.
   Every tool is annotated with `readOnly()`: Kik-OS only offers read-only
   tools to its model unless the server allows actions. A tool that changes
   something must not use it.
