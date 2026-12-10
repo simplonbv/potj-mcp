@@ -33,7 +33,8 @@ newline).
   `ISSUER`, `URL`, `TRANSPORT` (`stdio` | `sse`), `PORT`, `ORGANIZATION` (stdio
   only), `PROMPTS_EMBEDDING_URL` (optional) and `METRICS_PORT` (default 9464,
   `0` is off, not used by stdio) and `WEB_URL` (the web platform, for the
-  `link` of `prompt_get`). Logs go to stderr: stdout is
+  `link` of `prompt_get`), `SKILLS_DIR` and `SKILLS_TTL` (see
+  [Skills](#skills)). Logs go to stderr: stdout is
   the MCP stream of the stdio transport. They are JSON when stderr is not a
   terminal, else colored text (`tint`); log with `slog`, never `log`. See
   [Logging](#logging).
@@ -48,7 +49,7 @@ newline).
   `golang` image, digest-pinned `gcr.io/distroless/static-debian12:nonroot`
   runtime, UID/GID 65532, `TRANSPORT=sse`, `PORT=8000`. Writes nothing, so it
   runs with a read-only root filesystem. `.dockerignore` whitelists the Go
-  sources.
+  sources and `skills/`, which goes to `/data/skills`.
 - `internal/model/`: Data layer (`PromptRepository`,
   `PostgresPromptRepository`). Depends on a minimal `Connection` interface
   (`QueryRow`, `Query`) so repository methods can be unit-tested with
@@ -59,6 +60,7 @@ newline).
   `prompt.go` documents the tables and the visibility rule.
 - `internal/embeddings/`: client for the Text Embeddings Inference server that
   makes the embedding of a query, and the constants of the embedding model.
+- `internal/skills/`: loads skills from files. See [Skills](#skills).
 - `internal/health/`: `Liveness` and `Readiness` probe handlers.
 - `internal/logging/`: adds the details of a request to log messages. See
   [Logging](#logging).
@@ -66,7 +68,8 @@ newline).
   `/metrics`. See [Metrics](#metrics).
 - `internal/mcpserver/`: `NewMCPServer` initializes the `go-sdk/mcp` server and
   registers tools via `tools.NewTools(...).Register(...)`.
-  `NewHTTPHandler` serves it over Streamable HTTP.
+  `NewHTTPHandler` serves it over Streamable HTTP. `skills.go` has the MCP
+  extension for skills.
 - `internal/mcpserver/tools/`: MCP tool structs and handlers (`prompt_search`,
   `prompt_get`, `category_list`, `tag_list`). Input/output schemas are derived
   from `json` and `jsonschema` struct tags via `mcp.AddTool`; fields without
@@ -125,6 +128,31 @@ of every prompt is `user`. `promptSearchSchema` sets the valid values and
 the default of `type`. The `#tag` and `n:author` searches of the gallery
 are not supported.
 
+## Skills
+
+The server offers [Agent Skills](https://agentskills.io/specification) with the
+MCP extension [`io.modelcontextprotocol/skills`][ext-skills]: `skills/list`,
+`skills/get`, and all files as `skill://<name>/<path>` resources. They are the
+same for every organization, and reading them needs the `prompt:read` scope.
+
+To add a skill, create `skills/<name>/SKILL.md`, with the `name` and a
+`description` in its frontmatter. Other files can be next to it. Use `feat:` or
+`fix:` as the type of the pull request: otherwise there is no new release, and
+the image keeps the old skills.
+
+- Skills are read from `SKILLS_DIR` (default `/data/skills`) once, at startup.
+  The server does not start if one is invalid; `TestOurSkills` checks those in
+  this repository. Without skills it does not declare the extension.
+- Names that start with a dot are ignored, and symlinks are refused.
+- Clients can cache skills for `SKILLS_TTL` (default `1h`, `0` is off), so they
+  can use old ones for that long after a release.
+- Clients without the extension, such as the MCP client of Kik-OS, do not use
+  the skills.
+- Version 1.9.1 of the SDK does not support skills yet. A later one will, in
+  `extensions/skills`: replace `registerSkills` with it then.
+
+[ext-skills]: https://github.com/modelcontextprotocol/ext-skills
+
 ## Logging
 
 Every message about a request has its `ip`, `user_agent` and `organization`, as
@@ -152,8 +180,13 @@ With stdio no metrics are collected.
   with `withQueryName` (`internal/model/metrics.go`); a query without one is
   not measured.
 - `mcp.server.operation.duration`: latency and outcome per tool call.
-- `potj.mcp.requests`: requests per organization, method and tool. Only this
-  counter has the organization; on a histogram it would give too many series.
+- `potj.mcp.requests`: requests per organization, method and tool.
+- `potj.mcp.skill.reads`: reads of skills per organization, method, skill and
+  file (`SKILL.md` or `_OTHER`), and their outcome. Clients cache skills, so
+  they are used more often than this. Not in `mcp.server.operation.duration`:
+  the dashboard takes everything there for a tool call.
+- Only these counters have the organization; on a histogram it would give too
+  many series.
 - Add a new tool to `tools.Exists`, or it is measured as `_OTHER`.
 - `gen_ai.client.operation.duration`: latency and outcome per request to the
   embedding server. With an `error.type` that search only looked at words.

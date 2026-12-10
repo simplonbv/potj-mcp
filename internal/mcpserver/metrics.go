@@ -15,6 +15,7 @@ import (
 	"promptsonthejob.nl/mcp/internal/auth"
 	"promptsonthejob.nl/mcp/internal/mcpserver/tools"
 	"promptsonthejob.nl/mcp/internal/metrics"
+	"promptsonthejob.nl/mcp/internal/skills"
 )
 
 // semconv has no constants for the MCP and generative AI conventions.
@@ -22,12 +23,16 @@ const (
 	methodKey       = attribute.Key("mcp.method.name")
 	toolKey         = attribute.Key("gen_ai.tool.name")
 	organizationKey = attribute.Key("potj.organization")
+	skillKey        = attribute.Key("potj.skill.name")
+	skillFileKey    = attribute.Key("potj.skill.file")
 )
 
 // metricsMiddleware counts the requests of each organization, and measures the
-// tool calls. The SDK refuses unknown methods before it gets here.
-func metricsMiddleware() mcp.Middleware {
+// tool calls. It also counts how often skills are read. The SDK refuses unknown methods before it gets here.
+func metricsMiddleware(catalog []*skills.Skill) mcp.Middleware {
 	requests := metrics.NewCounter("potj.mcp.requests", "MCP requests per organization.")
+	skillReads := metrics.NewCounter("potj.mcp.skill.reads", "Reads of skills and their files per organization.")
+	labels := newSkillLabels(catalog)
 	duration := metrics.NewDurationHistogram(
 		"mcp.server.operation.duration", "Duration of MCP tool calls.",
 		0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
@@ -43,17 +48,31 @@ func metricsMiddleware() mcp.Middleware {
 				attributes = append(attributes, toolKey.String(toolName(call)))
 			}
 			// Always there over HTTP: auth.Validator.Protect requires it.
-			if organization, err := auth.Organization(ctx, req); err == nil {
+			organization, organizationErr := auth.Organization(ctx, req)
+			if organizationErr == nil {
 				requests.Add(ctx, 1, metric.WithAttributes(attributes...),
 					metric.WithAttributes(organizationKey.String(organization)))
 			}
 			if !isCall {
-				return next(ctx, method, req)
+				result, err := next(ctx, method, req)
+				if uri, isRead := skillURI(req); isRead && organizationErr == nil {
+					label, ok := labels[uri]
+					if !ok {
+						label = skillLabels{otherLabel, otherLabel}
+					}
+					attributes = append(attributes, organizationKey.String(organization),
+						skillKey.String(label.skill), skillFileKey.String(label.file))
+					if errorType := requestErrorType(result, err); errorType != "" {
+						attributes = append(attributes, semconv.ErrorTypeKey.String(errorType))
+					}
+					skillReads.Add(ctx, 1, metric.WithAttributes(attributes...))
+				}
+				return result, err
 			}
 
 			start := time.Now()
 			result, err := next(ctx, method, req)
-			if errorType := toolErrorType(result, err); errorType != "" {
+			if errorType := requestErrorType(result, err); errorType != "" {
 				attributes = append(attributes, semconv.ErrorTypeKey.String(errorType))
 			}
 			duration.Record(ctx, time.Since(start).Seconds(), metric.WithAttributes(attributes...))
@@ -68,12 +87,12 @@ func toolName(req *mcp.CallToolRequest) string {
 	if req.Params != nil && tools.Exists(req.Params.Name) {
 		return req.Params.Name
 	}
-	return "_OTHER"
+	return otherLabel
 }
 
-// toolErrorType returns the value of the error.type attribute for the outcome
-// of a tool call, or an empty string if it succeeded.
-func toolErrorType(result mcp.Result, err error) string {
+// requestErrorType returns the value of the error.type attribute for the outcome
+// of a request, or an empty string if it succeeded.
+func requestErrorType(result mcp.Result, err error) string {
 	var rpcErr *jsonrpc.Error
 	if errors.As(err, &rpcErr) {
 		return strconv.FormatInt(rpcErr.Code, 10)

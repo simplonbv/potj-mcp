@@ -22,6 +22,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 
 FROM ${RUNTIME_IMAGE}
 COPY --from=build /out/mcp /usr/local/bin/mcp
+COPY skills /data/skills
 USER 65532:65532
 ENV TRANSPORT=sse \
     PORT=8000

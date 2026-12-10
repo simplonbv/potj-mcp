@@ -22,6 +22,7 @@ import (
 	"promptsonthejob.nl/mcp/internal/logging"
 	"promptsonthejob.nl/mcp/internal/mcpserver"
 	"promptsonthejob.nl/mcp/internal/model"
+	"promptsonthejob.nl/mcp/internal/skills"
 )
 
 type promptRepository struct{}
@@ -58,6 +59,11 @@ type testHTTP struct {
 
 func newTestHTTP(t *testing.T) *testHTTP {
 	t.Helper()
+	return newTestHTTPWithSkills(t, nil, 0)
+}
+
+func newTestHTTPWithSkills(t *testing.T, catalog []*skills.Skill, ttl time.Duration) *testHTTP {
+	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	signingKey, err := jwk.FromRaw(priv)
@@ -79,7 +85,7 @@ func newTestHTTP(t *testing.T) *testHTTP {
 	t.Cleanup(cancel)
 	validator, err := auth.NewValidator(ctx, issuer.URL, issuer.URL, "gallery")
 	require.NoError(t, err)
-	server := mcpserver.NewMCPServer(slog.Default(), promptRepository{}, nil, webURL)
+	server := mcpserver.NewMCPServer(slog.Default(), promptRepository{}, nil, webURL, catalog, ttl)
 	return &testHTTP{
 		handler: logging.Middleware(validator.Protect("https://example.com/.well-known/oauth-protected-resource",
 			mcpserver.NewHTTPHandler(server))),
@@ -133,6 +139,8 @@ func (h *testHTTP) post(t *testing.T, version, token, method string, params map[
 		request.Header.Set("Mcp-Method", method)
 		if name, ok := params["name"].(string); ok {
 			request.Header.Set("Mcp-Name", name)
+		} else if uri, ok := params["uri"].(string); ok && method == "resources/read" {
+			request.Header.Set("Mcp-Name", uri)
 		}
 	}
 	if token != "" {
@@ -219,10 +227,10 @@ func TestPromptSearchType(t *testing.T) {
 
 // Clients must not be able to keep a stream open: that delays a shutdown.
 func TestHTTPNoOpenStreams(t *testing.T) {
-	h := newTestHTTP(t)
+	h := newTestHTTPWithSkills(t, testSkills(t), time.Hour)
 	reader := h.token(t, auth.ScopePromptRead, "leiden")
 	response := h.post(t, modernVersion, reader, "subscriptions/listen",
-		map[string]any{"notifications": map[string]any{"toolsListChanged": true}})
+		map[string]any{"notifications": map[string]any{"toolsListChanged": true, "resourcesListChanged": true}})
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Contains(t, response.Body.String(), `"result"`)
 
@@ -270,7 +278,7 @@ func TestLocalToolScopes(t *testing.T) {
 		if grant {
 			serverCtx = auth.WithStdioOrganization(auth.WithStdioScopes(ctx), "leiden")
 		}
-		server := mcpserver.NewMCPServer(slog.Default(), promptRepository{}, nil, webURL)
+		server := mcpserver.NewMCPServer(slog.Default(), promptRepository{}, nil, webURL, nil, 0)
 		serverTransport, clientTransport := mcp.NewInMemoryTransports()
 		serverSession, err := server.Connect(serverCtx, serverTransport, nil)
 		require.NoError(t, err)

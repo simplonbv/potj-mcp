@@ -18,7 +18,7 @@ import (
 func TestToolsReadOnly(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	server := mcpserver.NewMCPServer(slog.Default(), promptRepository{}, nil, webURL)
+	server := mcpserver.NewMCPServer(slog.Default(), promptRepository{}, nil, webURL, nil, 0)
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(auth.WithStdioScopes(ctx), serverTransport, nil)
 	require.NoError(t, err)
