@@ -71,7 +71,7 @@ func (t *Tools) PromptSearch(ctx context.Context, req *mcp.CallToolRequest, inpu
 	}
 	prompts, nextOffset, more, err := t.promptRepository.SearchPrompts(ctx, organization, query, criteria...)
 	if err != nil {
-		t.logger.ErrorContext(ctx, "can not search prompts", "organization", organization, "error", err)
+		t.logger.ErrorContext(ctx, "can not search prompts", "error", err)
 		return nil, nil, errors.New("can not search prompts")
 	}
 

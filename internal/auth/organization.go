@@ -7,6 +7,7 @@ import (
 	"regexp"
 
 	"github.com/lestrrat-go/jwx/v2/jwt"
+	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -64,6 +65,17 @@ type stdioOrganizationKey struct{}
 // transport, which has no token.
 func WithStdioOrganization(ctx context.Context, slug string) context.Context {
 	return context.WithValue(ctx, stdioOrganizationKey{}, slug)
+}
+
+// OrganizationFromContext returns the organization for log messages, or an
+// empty string if there is none. Use Organization to decide what to show.
+func OrganizationFromContext(ctx context.Context) string {
+	if tokenInfo := sdkauth.TokenInfoFromContext(ctx); tokenInfo != nil {
+		slug, _ := tokenInfo.Extra[organizationExtraKey].(string)
+		return slug
+	}
+	slug, _ := ctx.Value(stdioOrganizationKey{}).(string)
+	return slug
 }
 
 // Organization returns the organization of the current request: from the

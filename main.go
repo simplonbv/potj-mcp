@@ -22,6 +22,7 @@ import (
 	"promptsonthejob.nl/mcp/internal/auth"
 	"promptsonthejob.nl/mcp/internal/embeddings"
 	"promptsonthejob.nl/mcp/internal/health"
+	"promptsonthejob.nl/mcp/internal/logging"
 	"promptsonthejob.nl/mcp/internal/mcpserver"
 	"promptsonthejob.nl/mcp/internal/metrics"
 	"promptsonthejob.nl/mcp/internal/model"
@@ -52,12 +53,12 @@ func isHttpUrl(ctx context.Context, c *cli.Command, s string) error {
 }
 
 // newLogger logs readable, colored text to a terminal and one JSON object per
-// line otherwise, as in a container.
+// line otherwise, as in a container. Messages about a request have its details.
 func newLogger(w *os.File) *slog.Logger {
 	if fi, err := w.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
-		return slog.New(tint.NewTextHandler(w, &tint.Options{TimeFormat: time.TimeOnly}))
+		return slog.New(logging.NewHandler(tint.NewTextHandler(w, &tint.Options{TimeFormat: time.TimeOnly})))
 	}
-	return slog.New(slog.NewJSONHandler(w, nil))
+	return slog.New(logging.NewHandler(slog.NewJSONHandler(w, nil)))
 }
 
 func main() {
@@ -265,7 +266,7 @@ func runHTTP(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
 
 	mux.Handle("/mcp", validator.Protect(wellKnownProtectedResourceUrl, mcpserver.NewHTTPHandler(server)))
 
-	httpServer := newHTTPServer(port, mux)
+	httpServer := newHTTPServer(port, logging.Middleware(mux))
 	errs := make(chan error, 2)
 	go func() {
 		logger.Info("listening", "port", port, "url", mcpUrl)

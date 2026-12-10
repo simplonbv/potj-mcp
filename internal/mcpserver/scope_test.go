@@ -19,6 +19,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	"promptsonthejob.nl/mcp/internal/auth"
+	"promptsonthejob.nl/mcp/internal/logging"
 	"promptsonthejob.nl/mcp/internal/mcpserver"
 	"promptsonthejob.nl/mcp/internal/model"
 )
@@ -80,8 +81,8 @@ func newTestHTTP(t *testing.T) *testHTTP {
 	require.NoError(t, err)
 	server := mcpserver.NewMCPServer(slog.Default(), promptRepository{}, nil, webURL)
 	return &testHTTP{
-		handler: validator.Protect("https://example.com/.well-known/oauth-protected-resource",
-			mcpserver.NewHTTPHandler(server)),
+		handler: logging.Middleware(validator.Protect("https://example.com/.well-known/oauth-protected-resource",
+			mcpserver.NewHTTPHandler(server))),
 		issuer:     issuer.URL,
 		signingKey: signingKey,
 	}

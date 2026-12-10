@@ -39,7 +39,7 @@ func (t *Tools) PromptGet(ctx context.Context, req *mcp.CallToolRequest, input P
 	if errors.Is(err, model.ErrNotFound) {
 		return nil, nil, errors.New("prompt not found")
 	} else if err != nil {
-		t.logger.ErrorContext(ctx, "can not get prompt", "organization", organization, "id", input.Id, "error", err)
+		t.logger.ErrorContext(ctx, "can not get prompt", "id", input.Id, "error", err)
 		return nil, nil, errors.New("can not get prompt")
 	}
 	output := PromptGetOutput{

@@ -30,7 +30,7 @@ func (t *Tools) CategoryList(ctx context.Context, req *mcp.CallToolRequest, _ Ca
 
 	categories, err := t.promptRepository.ListCategories(ctx, organization)
 	if err != nil {
-		t.logger.ErrorContext(ctx, "can not list categories", "organization", organization, "error", err)
+		t.logger.ErrorContext(ctx, "can not list categories", "error", err)
 		return nil, nil, errors.New("can not list categories")
 	}
 	// An empty list, not null, if there are none.
