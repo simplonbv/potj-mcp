@@ -26,6 +26,7 @@ import (
 	"promptsonthejob.nl/mcp/internal/mcpserver"
 	"promptsonthejob.nl/mcp/internal/metrics"
 	"promptsonthejob.nl/mcp/internal/model"
+	"promptsonthejob.nl/mcp/internal/skills"
 )
 
 const wellKnownProtectedResourcePath = "/.well-known/oauth-protected-resource"
@@ -153,6 +154,24 @@ func main() {
 				Value:   9464,
 				Sources: cli.EnvVars("METRICS_PORT"),
 			},
+			&cli.StringFlag{
+				Name:    "skills-dir",
+				Usage:   "Directory with the skills to serve; there are none if it does not exist",
+				Value:   "/data/skills",
+				Sources: cli.EnvVars("SKILLS_DIR"),
+			},
+			&cli.DurationFlag{
+				Name:    "skills-ttl",
+				Usage:   "How long clients can cache skills, such as 5m; 0 turns caching off",
+				Value:   time.Hour,
+				Sources: cli.EnvVars("SKILLS_TTL"),
+				Action: func(ctx context.Context, c *cli.Command, d time.Duration) error {
+					if d < 0 {
+						return errors.New("skills-ttl must not be negative")
+					}
+					return nil
+				},
+			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.String("transport") == "stdio" {
@@ -176,6 +195,17 @@ func newEmbedder(cmd *cli.Command) embeddings.Embedder {
 	return nil
 }
 
+// loadSkills returns the skills to serve. An invalid skill is an error.
+func loadSkills(cmd *cli.Command, logger *slog.Logger) ([]*skills.Skill, error) {
+	dir := cmd.String("skills-dir")
+	catalog, err := skills.Load(os.DirFS(dir))
+	if err != nil {
+		return nil, fmt.Errorf("can not load skills: %w", err)
+	}
+	logger.Info("loaded skills", "directory", dir, "count", len(catalog))
+	return catalog, nil
+}
+
 // runStdio serves one trusted local client. It has no token, so it gets all
 // scopes and the organization from the --organization flag.
 func runStdio(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
@@ -183,12 +213,16 @@ func runStdio(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error 
 	if !auth.ValidOrganization(organization) {
 		return errors.New("the stdio transport needs a valid --organization (ORGANIZATION)")
 	}
+	catalog, err := loadSkills(cmd, logger)
+	if err != nil {
+		return err
+	}
 	pool, err := model.Connect(ctx, cmd.String("dsn"))
 	if err != nil {
 		return fmt.Errorf("can not connect to database: %w", err)
 	}
 	defer pool.Close()
-	server := mcpserver.NewMCPServer(logger, model.NewPostgresPromptRepository(pool), newEmbedder(cmd), cmd.String("web-url"))
+	server := mcpserver.NewMCPServer(logger, model.NewPostgresPromptRepository(pool), newEmbedder(cmd), cmd.String("web-url"), catalog, cmd.Duration("skills-ttl"))
 	ctx = auth.WithStdioOrganization(auth.WithStdioScopes(ctx), organization)
 	return server.Run(ctx, &mcp.StdioTransport{})
 }
@@ -199,6 +233,11 @@ func runStdio(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error 
 func runHTTP(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	catalog, err := loadSkills(cmd, logger)
+	if err != nil {
+		return err
+	}
 
 	port, metricsPort := cmd.Uint32("port"), cmd.Uint32("metrics-port")
 	var metricsServer *http.Server
@@ -229,7 +268,7 @@ func runHTTP(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
 		logger.Warn("database not reachable at startup", "error", err)
 	}
 	cancel()
-	server := mcpserver.NewMCPServer(logger, model.NewPostgresPromptRepository(pool), newEmbedder(cmd), cmd.String("web-url"))
+	server := mcpserver.NewMCPServer(logger, model.NewPostgresPromptRepository(pool), newEmbedder(cmd), cmd.String("web-url"), catalog, cmd.Duration("skills-ttl"))
 
 	issuer := cmd.String("issuer")
 	baseUrl := cmd.String("url")
