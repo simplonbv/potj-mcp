@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/simplonbv/potj-mcp/compare/v1.4.0...v1.5.0) (2026-12-10)
+
+
+### Features
+
+* link to the prompt's page in the prompt_get output ([#34](https://github.com/simplonbv/potj-mcp/issues/34)) ([75443ca](https://github.com/simplonbv/potj-mcp/commit/75443cae08db462b32d7765cbda39d92cb399bb1))
+
 ## [1.4.0](https://github.com/simplonbv/potj-mcp/compare/v1.3.0...v1.4.0) (2026-12-09)
 
 
