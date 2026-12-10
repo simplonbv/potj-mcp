@@ -56,7 +56,7 @@ func TestPromptSearchEmbedding(t *testing.T) {
 			if tc.embedder != nil {
 				e = tc.embedder
 			}
-			handler := tools.NewTools(slog.New(slog.NewTextHandler(&logged, nil)), model.NewPostgresPromptRepository(mock), e)
+			handler := tools.NewTools(slog.New(slog.NewTextHandler(&logged, nil)), model.NewPostgresPromptRepository(mock), e, "https://www.example.com")
 			ctx := auth.WithStdioOrganization(auth.WithStdioScopes(context.Background()), "leiden")
 			_, output, err := handler.PromptSearch(ctx, &mcp.CallToolRequest{}, tools.PromptSearchInput{Query: tc.query})
 			require.NoError(t, err)

@@ -11,14 +11,15 @@ import (
 )
 
 // NewMCPServer creates the server with all its tools. Without an embedder (nil)
-// a search only looks at the words of a query.
-func NewMCPServer(logger *slog.Logger, promptRepository model.PromptRepository, embedder embeddings.Embedder) *mcp.Server {
+// a search only looks at the words of a query. webURL is the base URL of the
+// web platform, for links to prompts.
+func NewMCPServer(logger *slog.Logger, promptRepository model.PromptRepository, embedder embeddings.Embedder, webURL string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "promptsonthejob_mcp", Version: "v1.0.0"}, &mcp.ServerOptions{
 		// The tools never change. Without listChanged clients do not keep a
 		// subscriptions/listen stream open, which would delay a shutdown.
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
-	tools := tools.NewTools(logger, promptRepository, embedder)
+	tools := tools.NewTools(logger, promptRepository, embedder, webURL)
 	tools.Register(server)
 	server.AddReceivingMiddleware(metricsMiddleware())
 	return server

@@ -96,6 +96,13 @@ func main() {
 				Action:  isHttpUrl,
 			},
 			&cli.StringFlag{
+				Name:    "web-url",
+				Usage:   "Public URL of the web platform, for links to prompts",
+				Value:   "https://www.promptsonthejob.nl/",
+				Sources: cli.EnvVars("WEB_URL"),
+				Action:  isHttpUrl,
+			},
+			&cli.StringFlag{
 				Name:    "transport",
 				Aliases: []string{"t"},
 				Value:   "stdio",
@@ -180,7 +187,7 @@ func runStdio(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error 
 		return fmt.Errorf("can not connect to database: %w", err)
 	}
 	defer pool.Close()
-	server := mcpserver.NewMCPServer(logger, model.NewPostgresPromptRepository(pool), newEmbedder(cmd))
+	server := mcpserver.NewMCPServer(logger, model.NewPostgresPromptRepository(pool), newEmbedder(cmd), cmd.String("web-url"))
 	ctx = auth.WithStdioOrganization(auth.WithStdioScopes(ctx), organization)
 	return server.Run(ctx, &mcp.StdioTransport{})
 }
@@ -221,7 +228,7 @@ func runHTTP(ctx context.Context, cmd *cli.Command, logger *slog.Logger) error {
 		logger.Warn("database not reachable at startup", "error", err)
 	}
 	cancel()
-	server := mcpserver.NewMCPServer(logger, model.NewPostgresPromptRepository(pool), newEmbedder(cmd))
+	server := mcpserver.NewMCPServer(logger, model.NewPostgresPromptRepository(pool), newEmbedder(cmd), cmd.String("web-url"))
 
 	issuer := cmd.String("issuer")
 	baseUrl := cmd.String("url")
